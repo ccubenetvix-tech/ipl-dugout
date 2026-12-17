@@ -63,7 +63,7 @@ export function FeedbackPage({ activeRoomCode, onNavigateHome }: FeedbackPagePro
             Thank You for Your Feedback
           </h1>
           <p className="mt-2 text-sm text-[#A3B3C9]">
-            Your responses have been recorded to help refine IPL Dugout 2027 ahead of the tournament.
+            Your responses have been recorded to help refine WICKETVERSE ahead of the tournament.
           </p>
           <button
             type="button"
@@ -84,7 +84,7 @@ export function FeedbackPage({ activeRoomCode, onNavigateHome }: FeedbackPagePro
           Share Your Feedback
         </h1>
         <p className="mt-1 text-sm text-[#A3B3C9]">
-          Help shape IPL Dugout 2027 across six quick questions.
+          Help shape WICKETVERSE across six quick questions.
         </p>
       </div>
 

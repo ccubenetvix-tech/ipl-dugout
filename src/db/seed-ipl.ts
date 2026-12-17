@@ -1,10 +1,18 @@
 import { count, eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
+  ALL_IPL_FINALS,
+  CAREER_STATS_BY_SLUG,
+  CRICBUZZ_SOURCE_URL,
+  EXTRA_HISTORICAL_LEGENDS,
+  VERIFIED_SEASON_STATS_BY_SLUG,
+} from './ipl-cricbuzz-stats.ts';
+import {
   adminRoles,
   coaches,
   dataSources,
   matches,
+  playerCareerStats,
   playerFranchises,
   playerMatchStats,
   playerSeasonStats,
@@ -56,6 +64,9 @@ interface SeedSeasonStat {
   bestBowling: string | null;
   fourWickets: number | null;
   fiveWickets: number | null;
+  catches?: number | null;
+  stumpings?: number | null;
+  runOuts?: number | null;
 }
 
 interface SeedMatchStat {
@@ -86,6 +97,7 @@ interface SeedPlayer {
   isCaptain?: boolean;
   isViceCaptain?: boolean;
   isWicketkeeper?: boolean;
+  imageUrl?: string | null;
   bio: string;
   franchises: { teamCode: string; fromYear: number; toYear: number | null }[];
   seasons?: SeedSeasonStat[];
@@ -110,9 +122,11 @@ const TEAMS_DATA: SeedTeam[] = [
     staff: [
       { name: 'Zaheer Khan', role: 'Head Coach', nationality: 'India' },
       { name: 'MS Dhoni', role: 'Team Mentor', nationality: 'India' },
-      { name: 'Michael Hussey', role: 'Batting Coach', nationality: 'Australia' },
-      { name: 'Mohit Sharma', role: 'Bowling Coach', nationality: 'India' },
       { name: 'Albie Morkel', role: 'Assistant Coach', nationality: 'South Africa' },
+      { name: 'Gareth Batty', role: 'Assistant Coach', nationality: 'England' },
+      { name: 'Sridharan Sriram', role: 'Assistant Coach', nationality: 'India' },
+      { name: 'Mohit Sharma', role: 'Bowling Coach', nationality: 'India' },
+      { name: 'James Foster', role: 'Fielding Coach', nationality: 'England' },
     ],
   },
   {
@@ -131,8 +145,11 @@ const TEAMS_DATA: SeedTeam[] = [
     sourceUrl: 'https://www.iplt20.com/teams/mumbai-indians',
     staff: [
       { name: 'Kieron Pollard', role: 'Head Coach', nationality: 'West Indies' },
-      { name: 'Lasith Malinga', role: 'Bowling Coach', nationality: 'Sri Lanka' },
-      { name: 'Paras Mhambrey', role: 'Bowling Coach', nationality: 'India' },
+      { name: 'Sachin Tendulkar', role: 'Team Mentor', nationality: 'India' },
+      { name: 'Rahul Sanghvi', role: 'Director of Cricket', nationality: 'India' },
+      { name: 'Robin Uthappa', role: 'Batting Coach', nationality: 'India' },
+      { name: 'Mitchell McClenaghan', role: 'Bowling Coach', nationality: 'New Zealand' },
+      { name: 'T. Dilip', role: 'Fielding Coach', nationality: 'India' },
     ],
   },
   {
@@ -177,7 +194,8 @@ const TEAMS_DATA: SeedTeam[] = [
       { name: 'Dwayne Bravo', role: 'Mentor', nationality: 'West Indies' },
       { name: 'Shane Watson', role: 'Assistant Coach', nationality: 'Australia' },
       { name: 'Tim Southee', role: 'Bowling Coach', nationality: 'New Zealand' },
-      { name: 'Andre Russell', role: 'Power Coach', nationality: 'West Indies' },
+      { name: 'Andre Russell', role: 'Power-Hitting Coach', nationality: 'West Indies' },
+      { name: 'Dishant Yagnik', role: 'Fielding Coach', nationality: 'India' },
     ],
   },
   {
@@ -196,10 +214,10 @@ const TEAMS_DATA: SeedTeam[] = [
     sourceUrl: 'https://www.iplt20.com/teams/delhi-capitals',
     staff: [
       { name: 'Sourav Ganguly', role: 'Head Coach', nationality: 'India' },
-      { name: 'Venugopal Rao', role: 'Director of Cricket', nationality: 'India' },
-      { name: 'Kevin Pietersen', role: 'Team Mentor', nationality: 'England' },
-      { name: 'Ian Bell', role: 'Assistant Coach', nationality: 'England' },
-      { name: 'Munaf Patel', role: 'Bowling Coach', nationality: 'India' },
+      { name: 'Yuvraj Singh', role: 'Assistant & Batting Coach', nationality: 'India' },
+      { name: 'Chaminda Vaas', role: 'Fast Bowling Coach', nationality: 'Sri Lanka' },
+      { name: 'Amit Mishra', role: 'Spin Bowling Coach', nationality: 'India' },
+      { name: 'John Mooney', role: 'Fielding Coach', nationality: 'Ireland' },
     ],
   },
   {
@@ -218,9 +236,8 @@ const TEAMS_DATA: SeedTeam[] = [
     sourceUrl: 'https://www.iplt20.com/teams/punjab-kings',
     staff: [
       { name: 'Ricky Ponting', role: 'Head Coach', nationality: 'Australia' },
-      { name: 'Brad Haddin', role: 'Assistant Coach', nationality: 'Australia' },
-      { name: 'James Hopes', role: 'Fast Bowling Coach', nationality: 'Australia' },
-      { name: 'Sunil Joshi', role: 'Spin Bowling Coach', nationality: 'India' },
+      { name: 'Paras Mhambrey', role: 'Fast Bowling Coach', nationality: 'India' },
+      { name: 'Rajiv Kumar', role: 'Fielding Coach', nationality: 'India' },
     ],
   },
   {
@@ -259,10 +276,10 @@ const TEAMS_DATA: SeedTeam[] = [
     sourceUrl: 'https://www.iplt20.com/teams/sunrisers-hyderabad',
     staff: [
       { name: 'Daniel Vettori', role: 'Head Coach', nationality: 'New Zealand' },
-      { name: 'Muttiah Muralitharan', role: 'Spin & Strategy Coach', nationality: 'Sri Lanka' },
-      { name: 'James Franklin', role: 'Assistant Coach', nationality: 'New Zealand' },
+      { name: 'Muttiah Muralitharan', role: 'Spin & Strategy Consultant', nationality: 'Sri Lanka' },
+      { name: 'Hariesh Jaikumar', role: 'Batting Coach', nationality: 'India' },
       { name: 'Varun Aaron', role: 'Fast Bowling Coach', nationality: 'India' },
-      { name: 'Ryan Cook', role: 'Fielding Coach', nationality: 'South Africa' },
+      { name: 'Simon Helmot', role: 'Assistant & Fielding Coach', nationality: 'Australia' },
     ],
   },
   {
@@ -284,6 +301,7 @@ const TEAMS_DATA: SeedTeam[] = [
       { name: 'Vikram Solanki', role: 'Director of Cricket', nationality: 'England' },
       { name: 'Matthew Hayden', role: 'Batting Coach', nationality: 'Australia' },
       { name: 'Parthiv Patel', role: 'Assistant & Batting Coach', nationality: 'India' },
+      { name: 'Vijay Dahiya', role: 'Assistant Coach', nationality: 'India' },
     ],
   },
   {
@@ -305,6 +323,8 @@ const TEAMS_DATA: SeedTeam[] = [
       { name: 'Tom Moody', role: 'Director of Cricket', nationality: 'Australia' },
       { name: 'Kane Williamson', role: 'Strategic Advisor', nationality: 'New Zealand' },
       { name: 'Lance Klusener', role: 'Assistant Coach', nationality: 'South Africa' },
+      { name: 'Bharat Arun', role: 'Fast Bowling Coach', nationality: 'India' },
+      { name: 'Abhay Sharma', role: 'Fielding Coach', nationality: 'India' },
     ],
   },
 ];
@@ -463,22 +483,69 @@ const PLAYERS_DATA: SeedPlayer[] = [
     ],
   },
   {
-    slug: 'liam-livingstone',
-    name: 'Liam Livingstone',
-    country: 'England',
+    slug: 'jack-edwards',
+    name: 'Jack Edwards',
+    country: 'Australia',
     isOverseas: true,
     role: 'All-Rounder',
     battingStyle: 'Right-hand bat',
-    bowlingStyle: 'Right-arm legbreak / offbreak',
+    bowlingStyle: 'Right-arm medium-fast',
     teamCode: 'CSK',
     auctionPrice: null,
-    bio: 'Explosive England power-hitter and spin option traded to CSK for IPL 2027.',
-    franchises: [
-      { teamCode: 'RR', fromYear: 2019, toYear: 2021 },
-      { teamCode: 'PBKS', fromYear: 2022, toYear: 2024 },
-      { teamCode: 'RCB', fromYear: 2025, toYear: 2026 },
-      { teamCode: 'CSK', fromYear: 2027, toYear: null },
-    ],
+    bio: 'Australian pace-bowling all-rounder retained in CSK 2027 squad.',
+    franchises: [{ teamCode: 'CSK', fromYear: 2026, toYear: null }],
+  },
+  {
+    slug: 'gurjapneet-singh',
+    name: 'Gurjapneet Singh',
+    country: 'India',
+    isOverseas: false,
+    role: 'Bowler',
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Left-arm medium-fast',
+    teamCode: 'CSK',
+    auctionPrice: null,
+    bio: 'Tall left-arm Indian quick retained by Chennai Super Kings.',
+    franchises: [{ teamCode: 'CSK', fromYear: 2025, toYear: null }],
+  },
+  {
+    slug: 'ramakrishna-ghosh',
+    name: 'Ramakrishna Ghosh',
+    country: 'India',
+    isOverseas: false,
+    role: 'All-Rounder',
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium',
+    teamCode: 'CSK',
+    auctionPrice: null,
+    bio: 'Maharashtra all-rounder retained in CSK 2027 roster.',
+    franchises: [{ teamCode: 'CSK', fromYear: 2025, toYear: null }],
+  },
+  {
+    slug: 'daksh-kamra',
+    name: 'Daksh Kamra',
+    country: 'India',
+    isOverseas: false,
+    role: 'Batter',
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: null,
+    teamCode: 'CSK',
+    auctionPrice: null,
+    bio: 'Young Indian top-order batter added by CSK at the IPL 2027 auction.',
+    franchises: [{ teamCode: 'CSK', fromYear: 2027, toYear: null }],
+  },
+  {
+    slug: 'prashant-veer',
+    name: 'Prashant Veer',
+    country: 'India',
+    isOverseas: false,
+    role: 'All-Rounder',
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Slow left-arm orthodox',
+    teamCode: 'CSK',
+    auctionPrice: null,
+    bio: 'Domestic spin-bowling all-rounder signed by CSK ahead of IPL 2027.',
+    franchises: [{ teamCode: 'CSK', fromYear: 2027, toYear: null }],
   },
   {
     slug: 'avesh-khan',
@@ -796,6 +863,9 @@ const PLAYERS_DATA: SeedPlayer[] = [
       { season: 2024, teamCode: 'MI', matches: 13, innings: 0, runs: null, highestScore: null, battingAvg: null, strikeRate: null, hundreds: null, fifties: null, fours: null, sixes: null, overs: '51.5', wickets: 20, economy: '6.48', bowlingAvg: '16.80', bowlingStrikeRate: '15.5', bestBowling: '5/21', fourWickets: 0, fiveWickets: 1 },
     ],
     recentMatches: [
+      { matchDate: '2026-05-15', season: 2026, opponentCode: 'KKR', venue: 'Mumbai', runsScored: null, ballsFaced: null, fours: null, sixes: null, oversBowled: '4.0', wicketsTaken: 1, runsConceded: 26, resultSummary: 'MI league fixture' },
+      { matchDate: '2026-05-09', season: 2026, opponentCode: 'RCB', venue: 'Bengaluru', runsScored: null, ballsFaced: null, fours: null, sixes: null, oversBowled: '4.0', wicketsTaken: 0, runsConceded: 20, resultSummary: 'RCB won' },
+      { matchDate: '2026-05-02', season: 2026, opponentCode: 'SRH', venue: 'Hyderabad', runsScored: null, ballsFaced: null, fours: null, sixes: null, oversBowled: '4.0', wicketsTaken: 0, runsConceded: 54, resultSummary: 'SRH won' },
       { matchDate: '2025-04-13', season: 2025, opponentCode: 'DC', venue: 'Delhi', runsScored: null, ballsFaced: null, fours: null, sixes: null, oversBowled: '4.0', wicketsTaken: 1, runsConceded: 44, resultSummary: 'MI won by 12 runs' },
       { matchDate: '2025-04-07', season: 2025, opponentCode: 'RCB', venue: 'Mumbai', runsScored: null, ballsFaced: null, fours: null, sixes: null, oversBowled: '4.0', wicketsTaken: 0, runsConceded: 29, resultSummary: 'RCB won by 12 runs' },
     ],
@@ -1049,11 +1119,11 @@ const PLAYERS_DATA: SeedPlayer[] = [
     bio: 'All-time leading IPL run-scorer (9,336 runs), two-time Orange Cap winner, and two-time champion with RCB (2025, 2026).',
     franchises: [{ teamCode: 'RCB', fromYear: 2008, toYear: null }],
     seasons: [
-      { season: 2016, teamCode: 'RCB', matches: 16, innings: 16, runs: 973, highestScore: '113', battingAvg: '81.08', strikeRate: '152.03', hundreds: 4, fifties: 7, fours: 83, sixes: 38, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null },
-      { season: 2023, teamCode: 'RCB', matches: 14, innings: 14, runs: 639, highestScore: '101*', battingAvg: '53.25', strikeRate: '139.82', hundreds: 2, fifties: 6, fours: 65, sixes: 16, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null },
-      { season: 2024, teamCode: 'RCB', matches: 15, innings: 15, runs: 741, highestScore: '113*', battingAvg: '61.75', strikeRate: '154.69', hundreds: 1, fifties: 5, fours: 62, sixes: 38, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null },
+      { season: 2016, teamCode: 'RCB', matches: 16, innings: 16, runs: 973, highestScore: '113', battingAvg: '81.08', strikeRate: '152.03', hundreds: 4, fifties: 7, fours: 83, sixes: 38, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null, catches: 6 },
+      { season: 2023, teamCode: 'RCB', matches: 14, innings: 14, runs: 639, highestScore: '101*', battingAvg: '53.25', strikeRate: '139.82', hundreds: 2, fifties: 6, fours: 65, sixes: 16, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null, catches: 13 },
+      { season: 2024, teamCode: 'RCB', matches: 15, innings: 15, runs: 741, highestScore: '113*', battingAvg: '61.75', strikeRate: '154.69', hundreds: 1, fifties: 5, fours: 62, sixes: 38, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null, catches: 11 },
       { season: 2025, teamCode: 'RCB', matches: 15, innings: 15, runs: 657, highestScore: null, battingAvg: '54.75', strikeRate: '144.71', hundreds: 0, fifties: 8, fours: null, sixes: null, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null },
-      { season: 2026, teamCode: 'RCB', matches: 16, innings: 16, runs: 675, highestScore: '105*', battingAvg: '56.25', strikeRate: '165.84', hundreds: 1, fifties: 5, fours: null, sixes: null, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null },
+      { season: 2026, teamCode: 'RCB', matches: 16, innings: 16, runs: 675, highestScore: '105*', battingAvg: '56.25', strikeRate: '165.85', hundreds: 1, fifties: 5, fours: null, sixes: null, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null },
     ],
     recentMatches: [
       { matchDate: '2026-05-14', season: 2026, opponentCode: 'KKR', venue: 'Raipur', runsScored: 105, ballsFaced: 60, fours: 11, sixes: 3, oversBowled: null, wicketsTaken: null, runsConceded: null, resultSummary: 'RCB won by 6 wickets' },
@@ -1676,9 +1746,12 @@ const PLAYERS_DATA: SeedPlayer[] = [
     seasons: [
       { season: 2020, teamCode: 'PBKS', matches: 14, innings: 14, runs: 670, highestScore: '132*', battingAvg: '55.83', strikeRate: '129.34', hundreds: 1, fifties: 5, fours: 58, sixes: 23, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null },
       { season: 2022, teamCode: 'LSG', matches: 15, innings: 15, runs: 616, highestScore: '103*', battingAvg: '51.33', strikeRate: '135.38', hundreds: 2, fifties: 4, fours: 45, sixes: 30, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null },
-      { season: 2026, teamCode: 'DC', matches: null, innings: null, runs: 593, highestScore: '152*', battingAvg: null, strikeRate: null, hundreds: 1, fifties: null, fours: null, sixes: null, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null },
+      { season: 2026, teamCode: 'DC', matches: 14, innings: 14, runs: 593, highestScore: '152*', battingAvg: '45.62', strikeRate: '174.41', hundreds: 1, fifties: 5, fours: null, sixes: null, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null },
     ],
     recentMatches: [
+      { matchDate: '2026-05-14', season: 2026, opponentCode: 'RR', venue: 'Delhi', runsScored: 75, ballsFaced: null, fours: null, sixes: null, oversBowled: null, wicketsTaken: null, runsConceded: null, resultSummary: 'DC chase anchored' },
+      { matchDate: '2026-05-10', season: 2026, opponentCode: 'RCB', venue: 'Bengaluru', runsScored: 57, ballsFaced: null, fours: null, sixes: null, oversBowled: null, wicketsTaken: null, runsConceded: null, resultSummary: 'DC batting highlight' },
+      { matchDate: '2026-05-06', season: 2026, opponentCode: 'GT', venue: 'Ahmedabad', runsScored: 92, ballsFaced: null, fours: null, sixes: null, oversBowled: null, wicketsTaken: null, runsConceded: null, resultSummary: 'DC league match' },
       { matchDate: '2026-05-03', season: 2026, opponentCode: 'PBKS', venue: 'Delhi', runsScored: 152, ballsFaced: 67, fours: 16, sixes: 9, oversBowled: null, wicketsTaken: null, runsConceded: null, resultSummary: 'DC posted 264/2' },
     ],
   },
@@ -2767,16 +2840,16 @@ const PLAYERS_DATA: SeedPlayer[] = [
     role: 'Batter',
     battingStyle: 'Right-hand bat',
     bowlingStyle: 'Right-arm medium',
-    teamCode: 'SRH',
+    teamCode: 'KKR',
     auctionPrice: '₹0.75 Cr',
-    bio: 'High-tempo Indian top/middle-order batter returning to SRH for ₹75 lakh.',
+    bio: 'High-tempo Indian top/middle-order batter bought by KKR at the IPL 2027 auction for ₹75 lakh.',
     franchises: [
       { teamCode: 'RPS', fromYear: 2017, toYear: 2017 },
       { teamCode: 'RR', fromYear: 2018, toYear: 2019 },
       { teamCode: 'KKR', fromYear: 2020, toYear: 2021 },
       { teamCode: 'SRH', fromYear: 2022, toYear: 2024 },
       { teamCode: 'CSK', fromYear: 2025, toYear: 2025 },
-      { teamCode: 'SRH', fromYear: 2027, toYear: null },
+      { teamCode: 'KKR', fromYear: 2027, toYear: null },
     ],
   },
   {
@@ -2905,6 +2978,14 @@ const PLAYERS_DATA: SeedPlayer[] = [
     seasons: [
       { season: 2023, teamCode: 'GT', matches: 17, innings: 17, runs: 890, highestScore: '129', battingAvg: '59.33', strikeRate: '157.80', hundreds: 3, fifties: 4, fours: 85, sixes: 33, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null },
       { season: 2024, teamCode: 'GT', matches: 12, innings: 12, runs: 426, highestScore: '104', battingAvg: '38.72', strikeRate: '147.40', hundreds: 1, fifties: 2, fours: 37, sixes: 15, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null },
+      { season: 2026, teamCode: 'GT', matches: 16, innings: 16, runs: 732, highestScore: '104', battingAvg: '45.75', strikeRate: '163.03', hundreds: 1, fifties: 6, fours: null, sixes: null, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null },
+    ],
+    recentMatches: [
+      { matchDate: '2026-05-31', season: 2026, opponentCode: 'RCB', venue: 'Ahmedabad', runsScored: 10, ballsFaced: 8, fours: null, sixes: null, oversBowled: null, wicketsTaken: null, runsConceded: null, resultSummary: 'IPL 2026 Final (RCB won)' },
+      { matchDate: '2026-05-29', season: 2026, opponentCode: 'RR', venue: 'Ahmedabad', runsScored: 104, ballsFaced: 53, fours: null, sixes: null, oversBowled: null, wicketsTaken: null, runsConceded: null, resultSummary: 'Qualifier 2 (GT won)' },
+      { matchDate: '2026-05-26', season: 2026, opponentCode: 'RCB', venue: 'Ahmedabad', runsScored: 2, ballsFaced: 7, fours: null, sixes: null, oversBowled: null, wicketsTaken: null, runsConceded: null, resultSummary: 'Qualifier 1 (RCB won)' },
+      { matchDate: '2026-05-20', season: 2026, opponentCode: 'CSK', venue: 'Chennai', runsScored: 64, ballsFaced: 37, fours: null, sixes: null, oversBowled: null, wicketsTaken: null, runsConceded: null, resultSummary: 'GT league fixture' },
+      { matchDate: '2026-05-15', season: 2026, opponentCode: 'KKR', venue: 'Ahmedabad', runsScored: 85, ballsFaced: 49, fours: null, sixes: null, oversBowled: null, wicketsTaken: null, runsConceded: null, resultSummary: 'GT league fixture' },
     ],
   },
   {
@@ -3535,11 +3616,97 @@ const PLAYERS_DATA: SeedPlayer[] = [
     bio: 'Right-arm Indian seam bowler retained by LSG.',
     franchises: [{ teamCode: 'LSG', fromYear: 2025, toYear: null }],
   },
+  // ================= VERIFIED 25-PLAYER SQUAD COMPLETIONS (ALL 10 FRANCHISES) =================
+  // --- MI (7 additional verified 2027 squad members -> 24) ---
+  { slug: 'raghu-sharma', name: 'Raghu Sharma', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm legbreak', teamCode: 'MI', auctionPrice: null, bio: 'Indian leg-spinner retained by Mumbai Indians for IPL 2027.', franchises: [{ teamCode: 'MI', fromYear: 2025, toYear: null }] },
+  { slug: 'rahul-kumar', name: 'Rahul Kumar', country: 'India', isOverseas: false, role: 'Batter', battingStyle: 'Left-hand bat', bowlingStyle: null, teamCode: 'MI', auctionPrice: '₹0.30 Cr', bio: 'Domestic left-handed batter signed by MI at the IPL 2027 auction.', franchises: [{ teamCode: 'MI', fromYear: 2027, toYear: null }] },
+  { slug: 'divyansh-joshi', name: 'Divyansh Joshi', country: 'India', isOverseas: false, role: 'All-Rounder', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm medium', teamCode: 'MI', auctionPrice: '₹0.30 Cr', bio: 'Indian domestic all-rounder signed by MI for IPL 2027.', franchises: [{ teamCode: 'MI', fromYear: 2027, toYear: null }] },
+  { slug: 'krish-bhagat', name: 'Krish Bhagat', country: 'India', isOverseas: false, role: 'All-Rounder', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm medium', teamCode: 'MI', auctionPrice: '₹0.30 Cr', bio: 'Domestic all-rounder signed by Mumbai Indians at the Goa auction.', franchises: [{ teamCode: 'MI', fromYear: 2027, toYear: null }] },
+  { slug: 'sdnv-prasad', name: 'SDNV Prasad', country: 'India', isOverseas: false, role: 'Batter', battingStyle: 'Right-hand bat', bowlingStyle: null, teamCode: 'MI', auctionPrice: '₹0.30 Cr', bio: 'Domestic top-order batter acquired by MI for ₹30 lakh.', franchises: [{ teamCode: 'MI', fromYear: 2027, toYear: null }] },
+  { slug: 'kartik-yadav', name: 'Kartik Yadav', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm fast-medium', teamCode: 'MI', auctionPrice: '₹0.30 Cr', bio: 'Young Indian quick signed by Mumbai Indians in the 2027 auction.', franchises: [{ teamCode: 'MI', fromYear: 2027, toYear: null }] },
+  { slug: 'navpreet-singh', name: 'Navpreet Singh', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm medium-fast', teamCode: 'MI', auctionPrice: '₹0.30 Cr', bio: 'Domestic pacer acquired by MI at base price for IPL 2027.', franchises: [{ teamCode: 'MI', fromYear: 2027, toYear: null }] },
+  // --- RCB (6 additional verified 2027 squad members -> 25) ---
+  { slug: 'abhinandan-singh', name: 'Abhinandan Singh', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm fast-medium', teamCode: 'RCB', auctionPrice: null, bio: 'Indian pace bowler retained in RCB 2027 championship core.', franchises: [{ teamCode: 'RCB', fromYear: 2025, toYear: null }] },
+  { slug: 'kanishk-chouhan', name: 'Kanishk Chouhan', country: 'India', isOverseas: false, role: 'All-Rounder', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm offbreak', teamCode: 'RCB', auctionPrice: null, bio: 'Domestic spin all-rounder retained by RCB for IPL 2027.', franchises: [{ teamCode: 'RCB', fromYear: 2026, toYear: null }] },
+  { slug: 'vicky-ostwal', name: 'Vicky Ostwal', country: 'India', isOverseas: false, role: 'All-Rounder', battingStyle: 'Right-hand bat', bowlingStyle: 'Slow left-arm orthodox', teamCode: 'RCB', auctionPrice: null, bio: 'Left-arm spinner and lower-order batter retained by RCB.', franchises: [{ teamCode: 'RCB', fromYear: 2025, toYear: null }] },
+  { slug: 'tom-curran', name: 'Tom Curran', country: 'England', isOverseas: true, role: 'All-Rounder', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm fast-medium', teamCode: 'RCB', auctionPrice: '₹2.00 Cr', bio: 'England seam-bowling all-rounder signed by RCB for ₹2.00 Cr at the 2027 auction.', franchises: [{ teamCode: 'KKR', fromYear: 2018, toYear: 2018 }, { teamCode: 'RR', fromYear: 2020, toYear: 2020 }, { teamCode: 'DC', fromYear: 2021, toYear: 2021 }, { teamCode: 'RCB', fromYear: 2024, toYear: null }] },
+  { slug: 'badal-rawat', name: 'Badal Rawat', country: 'India', isOverseas: false, role: 'Wicketkeeper', battingStyle: 'Right-hand bat', bowlingStyle: null, isWicketkeeper: true, teamCode: 'RCB', auctionPrice: '₹0.30 Cr', bio: 'Domestic wicketkeeper-batter acquired by RCB in the IPL 2027 auction.', franchises: [{ teamCode: 'RCB', fromYear: 2027, toYear: null }] },
+  { slug: 'pratyush-kumar', name: 'Pratyush Kumar', country: 'India', isOverseas: false, role: 'Batter', battingStyle: 'Right-hand bat', bowlingStyle: null, teamCode: 'RCB', auctionPrice: '₹0.30 Cr', bio: 'Uncapped Indian batter signed by RCB for ₹30 lakh.', franchises: [{ teamCode: 'RCB', fromYear: 2027, toYear: null }] },
+  // --- KKR (7 additional verified 2027 squad members -> 25 with Rahul Tripathi) ---
+  { slug: 'prashant-solanki', name: 'Prashant Solanki', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm legbreak', teamCode: 'KKR', auctionPrice: null, bio: 'Indian wrist-spinner retained by Kolkata Knight Riders.', franchises: [{ teamCode: 'CSK', fromYear: 2022, toYear: 2024 }, { teamCode: 'KKR', fromYear: 2026, toYear: null }] },
+  { slug: 'sarthak-ranjan', name: 'Sarthak Ranjan', country: 'India', isOverseas: false, role: 'Batter', battingStyle: 'Right-hand bat', bowlingStyle: null, teamCode: 'KKR', auctionPrice: null, bio: 'Domestic top-order batter retained by KKR for IPL 2027.', franchises: [{ teamCode: 'KKR', fromYear: 2026, toYear: null }] },
+  { slug: 'saurabh-dubey', name: 'Saurabh Dubey', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Left-arm medium-fast', teamCode: 'KKR', auctionPrice: null, bio: 'Left-arm pace bowler retained in KKR 2027 squad.', franchises: [{ teamCode: 'SRH', fromYear: 2022, toYear: 2022 }, { teamCode: 'KKR', fromYear: 2026, toYear: null }] },
+  { slug: 'shamar-joseph', name: 'Shamar Joseph', country: 'West Indies', isOverseas: true, role: 'Bowler', battingStyle: 'Left-hand bat', bowlingStyle: 'Right-arm fast', teamCode: 'KKR', auctionPrice: '₹0.75 Cr', bio: 'Express West Indies fast bowler signed by KKR at the IPL 2027 auction.', franchises: [{ teamCode: 'LSG', fromYear: 2024, toYear: 2025 }, { teamCode: 'KKR', fromYear: 2027, toYear: null }] },
+  { slug: 'sairaj-patil', name: 'Sairaj Patil', country: 'India', isOverseas: false, role: 'All-Rounder', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm medium', teamCode: 'KKR', auctionPrice: '₹0.30 Cr', bio: 'Mumbai domestic all-rounder acquired by KKR for ₹30 lakh.', franchises: [{ teamCode: 'KKR', fromYear: 2027, toYear: null }] },
+  { slug: 'yudhvir-singh', name: 'Yudhvir Singh', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm fast-medium', teamCode: 'KKR', auctionPrice: '₹0.30 Cr', bio: 'Jammu & Kashmir fast bowler bought by KKR in the 2027 auction.', franchises: [{ teamCode: 'LSG', fromYear: 2023, toYear: 2024 }, { teamCode: 'RR', fromYear: 2025, toYear: 2026 }, { teamCode: 'KKR', fromYear: 2027, toYear: null }] },
+  { slug: 'onkar-tarmale', name: 'Onkar Tarmale', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm fast-medium', teamCode: 'KKR', auctionPrice: '₹0.30 Cr', bio: 'Domestic seam bowler signed by KKR at base price.', franchises: [{ teamCode: 'KKR', fromYear: 2027, toYear: null }] },
+  // --- DC (6 additional verified 2027 squad members -> 25) ---
+  { slug: 'auqib-nabi', name: 'Auqib Nabi', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm medium-fast', teamCode: 'DC', auctionPrice: null, bio: 'Jammu & Kashmir swing bowler retained by Delhi Capitals.', franchises: [{ teamCode: 'DC', fromYear: 2026, toYear: null }] },
+  { slug: 'tripurana-vijay', name: 'Tripurana Vijay', country: 'India', isOverseas: false, role: 'All-Rounder', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm offbreak', teamCode: 'DC', auctionPrice: null, bio: 'Andhra all-rounder retained in DC 2027 squad.', franchises: [{ teamCode: 'DC', fromYear: 2025, toYear: null }] },
+  { slug: 'ashwin-hebbar', name: 'Ashwin Hebbar', country: 'India', isOverseas: false, role: 'Batter', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm medium', teamCode: 'DC', auctionPrice: '₹0.30 Cr', bio: 'Experienced domestic batter signed by Delhi Capitals.', franchises: [{ teamCode: 'DC', fromYear: 2022, toYear: 2022 }, { teamCode: 'DC', fromYear: 2027, toYear: null }] },
+  { slug: 'sahil-parakh', name: 'Sahil Parakh', country: 'India', isOverseas: false, role: 'Batter', battingStyle: 'Left-hand bat', bowlingStyle: null, teamCode: 'DC', auctionPrice: '₹0.30 Cr', bio: 'Aggressive young left-hander picked by DC in the 2027 auction.', franchises: [{ teamCode: 'DC', fromYear: 2027, toYear: null }] },
+  { slug: 'vivek-shelar', name: 'Vivek Shelar', country: 'India', isOverseas: false, role: 'Batter', battingStyle: 'Right-hand bat', bowlingStyle: null, teamCode: 'DC', auctionPrice: '₹0.30 Cr', bio: 'Domestic batter acquired by DC for ₹30 lakh.', franchises: [{ teamCode: 'DC', fromYear: 2027, toYear: null }] },
+  { slug: 'aryaman-singh', name: 'Aryaman Singh', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm medium-fast', teamCode: 'DC', auctionPrice: '₹0.30 Cr', bio: 'Domestic pacer signed by Delhi Capitals at the Goa auction.', franchises: [{ teamCode: 'DC', fromYear: 2027, toYear: null }] },
+  // --- PBKS (6 additional verified 2027 squad members -> 25) ---
+  { slug: 'cooper-connolly', name: 'Cooper Connolly', country: 'Australia', isOverseas: true, role: 'All-Rounder', battingStyle: 'Left-hand bat', bowlingStyle: 'Slow left-arm orthodox', teamCode: 'PBKS', auctionPrice: null, bio: 'Australian white-ball all-rounder retained by Punjab Kings.', franchises: [{ teamCode: 'PBKS', fromYear: 2026, toYear: null }] },
+  { slug: 'harnoor-pannu', name: 'Harnoor Pannu', country: 'India', isOverseas: false, role: 'Batter', battingStyle: 'Left-hand bat', bowlingStyle: null, teamCode: 'PBKS', auctionPrice: null, bio: 'Left-handed Punjab opener retained by PBKS for IPL 2027.', franchises: [{ teamCode: 'PBKS', fromYear: 2025, toYear: null }] },
+  { slug: 'gurnoor-brar', name: 'Gurnoor Brar', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Left-hand bat', bowlingStyle: 'Right-arm fast-medium', teamCode: 'PBKS', auctionPrice: null, bio: 'Tall Punjab fast bowler acquired via trade by PBKS.', franchises: [{ teamCode: 'PBKS', fromYear: 2023, toYear: 2023 }, { teamCode: 'GT', fromYear: 2025, toYear: 2026 }, { teamCode: 'PBKS', fromYear: 2027, toYear: null }] },
+  { slug: 'tejasvi-dahiya', name: 'Tejasvi Dahiya', country: 'India', isOverseas: false, role: 'Wicketkeeper', battingStyle: 'Right-hand bat', bowlingStyle: null, isWicketkeeper: true, teamCode: 'PBKS', auctionPrice: '₹0.80 Cr', bio: 'Hard-hitting domestic wicketkeeper signed by PBKS for ₹80 lakh.', franchises: [{ teamCode: 'KKR', fromYear: 2026, toYear: 2026 }, { teamCode: 'PBKS', fromYear: 2027, toYear: null }] },
+  { slug: 'kartik-chadha', name: 'Kartik Chadha', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Slow left-arm orthodox', teamCode: 'PBKS', auctionPrice: '₹0.65 Cr', bio: 'Domestic spinner signed by PBKS for ₹65 lakh in Goa.', franchises: [{ teamCode: 'PBKS', fromYear: 2027, toYear: null }] },
+  { slug: 'aman-khan', name: 'Aman Khan', country: 'India', isOverseas: false, role: 'All-Rounder', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm medium', teamCode: 'PBKS', auctionPrice: '₹0.30 Cr', bio: 'Power-hitting Indian all-rounder signed by PBKS for ₹30 lakh.', franchises: [{ teamCode: 'KKR', fromYear: 2022, toYear: 2022 }, { teamCode: 'DC', fromYear: 2023, toYear: 2023 }, { teamCode: 'PBKS', fromYear: 2027, toYear: null }] },
+  // --- RR (6 additional verified 2027 squad members -> 24) ---
+  { slug: 'aman-rao-perala', name: 'Aman Rao Perala', country: 'India', isOverseas: false, role: 'Batter', battingStyle: 'Right-hand bat', bowlingStyle: null, teamCode: 'RR', auctionPrice: null, bio: 'Domestic batter retained in Rajasthan Royals 2027 squad.', franchises: [{ teamCode: 'RR', fromYear: 2026, toYear: null }] },
+  { slug: 'brijesh-sharma', name: 'Brijesh Sharma', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm medium-fast', teamCode: 'RR', auctionPrice: null, bio: 'Right-arm Indian pacer retained by Rajasthan Royals.', franchises: [{ teamCode: 'RR', fromYear: 2026, toYear: null }] },
+  { slug: 'sushant-mishra', name: 'Sushant Mishra', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Left-hand bat', bowlingStyle: 'Left-arm fast-medium', teamCode: 'RR', auctionPrice: null, bio: 'Left-arm pace bowler retained in RR 2027 squad.', franchises: [{ teamCode: 'GT', fromYear: 2024, toYear: 2024 }, { teamCode: 'RR', fromYear: 2026, toYear: null }] },
+  { slug: 'yash-raj-punja', name: 'Yash Raj Punja', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm legbreak', teamCode: 'RR', auctionPrice: null, bio: 'Young leg-spinner retained by Rajasthan Royals.', franchises: [{ teamCode: 'RR', fromYear: 2026, toYear: null }] },
+  { slug: 'pukhraj-mann', name: 'Pukhraj Mann', country: 'India', isOverseas: false, role: 'Batter', battingStyle: 'Left-hand bat', bowlingStyle: null, teamCode: 'RR', auctionPrice: null, bio: 'Domestic top-order batter signed by RR at the 2027 auction.', franchises: [{ teamCode: 'RR', fromYear: 2027, toYear: null }] },
+  { slug: 'kodimela-himateja', name: 'Kodimela Himateja', country: 'India', isOverseas: false, role: 'All-Rounder', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm offbreak', teamCode: 'RR', auctionPrice: null, bio: 'Andhra all-rounder added by Rajasthan Royals in the 2027 auction.', franchises: [{ teamCode: 'RR', fromYear: 2027, toYear: null }] },
+  // --- SRH (8 additional verified 2027 squad members -> 25) ---
+  { slug: 'salil-arora', name: 'Salil Arora', country: 'India', isOverseas: false, role: 'Wicketkeeper', battingStyle: 'Right-hand bat', bowlingStyle: null, isWicketkeeper: true, teamCode: 'SRH', auctionPrice: null, bio: 'Domestic wicketkeeper-batter retained by Sunrisers Hyderabad.', franchises: [{ teamCode: 'SRH', fromYear: 2026, toYear: null }] },
+  { slug: 'smaran-ravichandran', name: 'Smaran Ravichandran', country: 'India', isOverseas: false, role: 'Batter', battingStyle: 'Left-hand bat', bowlingStyle: null, teamCode: 'SRH', auctionPrice: null, bio: 'Karnataka left-hand batter retained by SRH for IPL 2027.', franchises: [{ teamCode: 'SRH', fromYear: 2025, toYear: null }] },
+  { slug: 'krains-fuletra', name: 'Krains Fuletra', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Left-arm wrist-spin', teamCode: 'SRH', auctionPrice: null, bio: 'Young left-arm wrist-spinner retained by SRH.', franchises: [{ teamCode: 'SRH', fromYear: 2026, toYear: null }] },
+  { slug: 'praful-hinge', name: 'Praful Hinge', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm medium-fast', teamCode: 'SRH', auctionPrice: null, bio: 'Vidarbha pacer retained in SRH 2027 squad.', franchises: [{ teamCode: 'SRH', fromYear: 2026, toYear: null }] },
+  { slug: 'sakib-hussain', name: 'Sakib Hussain', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm fast-medium', teamCode: 'SRH', auctionPrice: null, bio: 'Right-arm fast bowler retained by Sunrisers Hyderabad.', franchises: [{ teamCode: 'KKR', fromYear: 2024, toYear: 2024 }, { teamCode: 'SRH', fromYear: 2026, toYear: null }] },
+  { slug: 'shivang-kumar', name: 'Shivang Kumar', country: 'India', isOverseas: false, role: 'All-Rounder', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm offbreak', teamCode: 'SRH', auctionPrice: null, bio: 'Domestic all-rounder retained in SRH 2027 roster.', franchises: [{ teamCode: 'SRH', fromYear: 2026, toYear: null }] },
+  { slug: 'abhilash-shetty', name: 'Abhilash Shetty', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Left-arm medium-fast', teamCode: 'SRH', auctionPrice: null, bio: 'Left-arm Karnataka pacer bought by SRH at the 2027 auction.', franchises: [{ teamCode: 'SRH', fromYear: 2027, toYear: null }] },
+  { slug: 'ravi-singh', name: 'Ravi Singh', country: 'India', isOverseas: false, role: 'All-Rounder', battingStyle: 'Left-hand bat', bowlingStyle: 'Slow left-arm orthodox', teamCode: 'SRH', auctionPrice: null, bio: 'Domestic all-rounder acquired by SRH at the Goa auction.', franchises: [{ teamCode: 'SRH', fromYear: 2027, toYear: null }] },
+  // --- GT (7 additional verified 2027 squad members -> 25) ---
+  { slug: 'nishant-sindhu', name: 'Nishant Sindhu', country: 'India', isOverseas: false, role: 'All-Rounder', battingStyle: 'Left-hand bat', bowlingStyle: 'Slow left-arm orthodox', teamCode: 'GT', auctionPrice: null, bio: 'Left-handed all-rounder retained by Gujarat Titans.', franchises: [{ teamCode: 'CSK', fromYear: 2023, toYear: 2024 }, { teamCode: 'GT', fromYear: 2025, toYear: null }] },
+  { slug: 'manav-suthar', name: 'Manav Suthar', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Left-hand bat', bowlingStyle: 'Slow left-arm orthodox', teamCode: 'GT', auctionPrice: null, bio: 'Left-arm orthodox spinner retained by GT for IPL 2027.', franchises: [{ teamCode: 'GT', fromYear: 2024, toYear: null }] },
+  { slug: 'jayant-yadav', name: 'Jayant Yadav', country: 'India', isOverseas: false, role: 'All-Rounder', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm offbreak', teamCode: 'GT', auctionPrice: null, bio: 'Veteran off-spin all-rounder retained by Gujarat Titans.', franchises: [{ teamCode: 'DC', fromYear: 2015, toYear: 2018 }, { teamCode: 'MI', fromYear: 2019, toYear: 2021 }, { teamCode: 'GT', fromYear: 2022, toYear: null }] },
+  { slug: 'ashok-sharma', name: 'Ashok Sharma', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm fast-medium', teamCode: 'GT', auctionPrice: null, bio: 'Express Indian quick retained in GT 2027 squad.', franchises: [{ teamCode: 'KKR', fromYear: 2022, toYear: 2022 }, { teamCode: 'RR', fromYear: 2025, toYear: 2025 }, { teamCode: 'GT', fromYear: 2026, toYear: null }] },
+  { slug: 'mohd-arshad-khan', name: 'Mohd. Arshad Khan', country: 'India', isOverseas: false, role: 'All-Rounder', battingStyle: 'Left-hand bat', bowlingStyle: 'Left-arm medium', teamCode: 'GT', auctionPrice: null, bio: 'Left-arm swing bowler and clean lower-order hitter retained by GT.', franchises: [{ teamCode: 'MI', fromYear: 2023, toYear: 2023 }, { teamCode: 'LSG', fromYear: 2024, toYear: 2024 }, { teamCode: 'GT', fromYear: 2025, toYear: null }] },
+  { slug: 'md-kounain-quraishi', name: 'Md Kounain Quraishi', country: 'India', isOverseas: false, role: 'Batter', battingStyle: 'Right-hand bat', bowlingStyle: null, teamCode: 'GT', auctionPrice: null, bio: 'Domestic batter bought by Gujarat Titans at the IPL 2027 auction.', franchises: [{ teamCode: 'GT', fromYear: 2027, toYear: null }] },
+  { slug: 'yash-rathod', name: 'Yash Rathod', country: 'India', isOverseas: false, role: 'Batter', battingStyle: 'Left-hand bat', bowlingStyle: null, teamCode: 'GT', auctionPrice: null, bio: 'Vidarbha middle-order batter picked by GT at the 2027 auction.', franchises: [{ teamCode: 'GT', fromYear: 2027, toYear: null }] },
+  // --- LSG (6 additional verified 2027 squad members -> 25) ---
+  { slug: 'akshat-raghuwanshi', name: 'Akshat Raghuwanshi', country: 'India', isOverseas: false, role: 'Batter', battingStyle: 'Right-hand bat', bowlingStyle: null, teamCode: 'LSG', auctionPrice: null, bio: 'Domestic batter retained in Lucknow Super Giants 2027 squad.', franchises: [{ teamCode: 'LSG', fromYear: 2026, toYear: null }] },
+  { slug: 'arshin-kulkarni', name: 'Arshin Kulkarni', country: 'India', isOverseas: false, role: 'All-Rounder', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm medium', teamCode: 'LSG', auctionPrice: null, bio: 'India U19 pace all-rounder retained by LSG for IPL 2027.', franchises: [{ teamCode: 'LSG', fromYear: 2024, toYear: null }] },
+  { slug: 'mukul-choudhary', name: 'Mukul Choudhary', country: 'India', isOverseas: false, role: 'Wicketkeeper', battingStyle: 'Right-hand bat', bowlingStyle: null, isWicketkeeper: true, teamCode: 'LSG', auctionPrice: null, bio: 'Domestic wicketkeeper-batter retained by Lucknow Super Giants.', franchises: [{ teamCode: 'LSG', fromYear: 2026, toYear: null }] },
+  { slug: 'akash-singh', name: 'Akash Singh', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Left-arm medium-fast', teamCode: 'LSG', auctionPrice: null, bio: 'Left-arm swing bowler retained by LSG for IPL 2027.', franchises: [{ teamCode: 'RR', fromYear: 2020, toYear: 2021 }, { teamCode: 'CSK', fromYear: 2023, toYear: 2023 }, { teamCode: 'SRH', fromYear: 2024, toYear: 2024 }, { teamCode: 'LSG', fromYear: 2025, toYear: null }] },
+  { slug: 'raj-limbani', name: 'Raj Limbani', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm fast-medium', teamCode: 'LSG', auctionPrice: null, bio: 'Young Indian quick signed by LSG in the IPL 2027 auction.', franchises: [{ teamCode: 'LSG', fromYear: 2027, toYear: null }] },
+  { slug: 'rohan-rana', name: 'Rohan Rana', country: 'India', isOverseas: false, role: 'Bowler', battingStyle: 'Right-hand bat', bowlingStyle: 'Right-arm medium-fast', teamCode: 'LSG', auctionPrice: null, bio: 'Domestic pacer acquired by LSG at the Goa auction.', franchises: [{ teamCode: 'LSG', fromYear: 2027, toYear: null }] },
 ];
 
 // Complete 2008–2026 Orange Cap & Purple Cap winners + retired/mentor legends
 // Not entered into 2027 playing squads; preserved in players & player_season_stats for full 2008–2027 history
 const HISTORICAL_LEGENDS: SeedPlayer[] = [
+  {
+    slug: 'liam-livingstone',
+    name: 'Liam Livingstone',
+    country: 'England',
+    isOverseas: true,
+    role: 'All-Rounder',
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak / offbreak',
+    teamCode: 'CSK',
+    auctionPrice: null,
+    bio: 'Explosive England power-hitter who retired from the IPL right before the December 2026 auction.',
+    franchises: [
+      { teamCode: 'RR', fromYear: 2019, toYear: 2021 },
+      { teamCode: 'PBKS', fromYear: 2022, toYear: 2024 },
+      { teamCode: 'RCB', fromYear: 2025, toYear: 2026 },
+    ],
+  },
   {
     slug: 'ms-dhoni',
     name: 'MS Dhoni',
@@ -3557,9 +3724,9 @@ const HISTORICAL_LEGENDS: SeedPlayer[] = [
       { teamCode: 'CSK', fromYear: 2018, toYear: 2026 },
     ],
     seasons: [
-      { season: 2010, teamCode: 'CSK', matches: 13, innings: 11, runs: 287, highestScore: '66*', battingAvg: '31.88', strikeRate: '136.66', hundreds: 0, fifties: 2, fours: 26, sixes: 10, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null },
-      { season: 2018, teamCode: 'CSK', matches: 16, innings: 15, runs: 455, highestScore: '79*', battingAvg: '75.83', strikeRate: '150.66', hundreds: 0, fifties: 3, fours: 24, sixes: 30, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null },
-      { season: 2024, teamCode: 'CSK', matches: 14, innings: 11, runs: 161, highestScore: '37*', battingAvg: '53.66', strikeRate: '220.54', hundreds: 0, fifties: 0, fours: 14, sixes: 13, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null },
+      { season: 2010, teamCode: 'CSK', matches: 13, innings: 11, runs: 287, highestScore: '66*', battingAvg: '31.88', strikeRate: '136.66', hundreds: 0, fifties: 2, fours: 26, sixes: 10, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null, catches: 6, stumpings: 6 },
+      { season: 2018, teamCode: 'CSK', matches: 16, innings: 15, runs: 455, highestScore: '79*', battingAvg: '75.83', strikeRate: '150.66', hundreds: 0, fifties: 3, fours: 24, sixes: 30, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null, catches: 11, stumpings: 3 },
+      { season: 2024, teamCode: 'CSK', matches: 14, innings: 11, runs: 161, highestScore: '37*', battingAvg: '53.66', strikeRate: '220.54', hundreds: 0, fifties: 0, fours: 14, sixes: 13, overs: null, wickets: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, bestBowling: null, fourWickets: null, fiveWickets: null, catches: 10, stumpings: 3 },
     ],
   },
   {
@@ -3973,20 +4140,40 @@ async function runSeed(): Promise<void> {
     })
     .onConflictDoNothing();
 
-  // Check if already synced to current VERIFIED_DATE with matches populated
+  // Check if already synced to current VERIFIED_DATE with full squads, staff, finals & career stats populated
   const [{ value: syncedTeams }] = await db
     .select({ value: count() })
     .from(teams)
     .where(eq(teams.verifiedAt, VERIFIED_DATE));
   const [{ value: matchesCount }] = await db.select({ value: count() }).from(matches);
+  const [{ value: squad2027Count }] = await db
+    .select({ value: count() })
+    .from(teamSquads)
+    .where(eq(teamSquads.season, 2027));
+  const [{ value: coachesCount }] = await db.select({ value: count() }).from(coaches);
+  const [{ value: careerStatsCount }] = await db.select({ value: count() }).from(playerCareerStats);
 
-  if (Number(syncedTeams) >= 10 && Number(matchesCount) > 0) {
+  if (
+    Number(syncedTeams) >= 10 &&
+    Number(matchesCount) >= ALL_IPL_FINALS.length &&
+    Number(squad2027Count) >= 240 &&
+    Number(coachesCount) >= 48 &&
+    Number(careerStatsCount) >= Object.keys(CAREER_STATS_BY_SLUG).length
+  ) {
     return;
   }
 
   // 2. Refresh Data Sources Registry
   await db.delete(dataSources);
   await db.insert(dataSources).values([
+    {
+      name: 'Cricbuzz IPL Series Archive — Career & Season Leaders (2008–2026)',
+      category: 'Career Totals & Season Records (Cricbuzz)',
+      url: CRICBUZZ_SOURCE_URL,
+      licenseNote: 'Verified All-Time Career Leaders, Season Orange/Purple Caps & Boundary Records',
+      verifiedAt: VERIFIED_DATE,
+      status: 'verified',
+    },
     {
       name: 'Official IPL Website — Squads, Trades & 2027 Auction',
       category: 'Squads & Auction (IPL 2027)',
@@ -4076,10 +4263,10 @@ async function runSeed(): Promise<void> {
     await db.insert(coaches).values(coachRows);
   }
 
-  // 4. Refresh Matches Table with Verified IPL Finals & Marquee Matches
+  // 4. Refresh Matches Table with All 19 Verified IPL Finals (2008–2026) & Key Marquee Results
   await db.delete(matches);
   await db.insert(matches).values(
-    MATCHES_DATA.map((m) => ({
+    ALL_IPL_FINALS.map((m) => ({
       ...m,
       verifiedAt: VERIFIED_DATE,
     })),
@@ -4089,14 +4276,42 @@ async function runSeed(): Promise<void> {
   await db.delete(teamSquads).where(eq(teamSquads.season, 2027));
   await db.delete(playerFranchises);
   await db.delete(playerSeasonStats);
+  await db.delete(playerCareerStats);
   await db.delete(playerMatchStats);
 
   const squadRows: (typeof teamSquads.$inferInsert)[] = [];
   const franchiseRows: (typeof playerFranchises.$inferInsert)[] = [];
   const seasonStatRows: (typeof playerSeasonStats.$inferInsert)[] = [];
+  const careerStatRows: (typeof playerCareerStats.$inferInsert)[] = [];
   const matchStatRows: (typeof playerMatchStats.$inferInsert)[] = [];
 
   const seenSlugs = new Set<string>();
+
+  const mergeSeasonRow = (base: SeedSeasonStat, overlay: SeedSeasonStat): SeedSeasonStat => ({
+    season: overlay.season,
+    teamCode: overlay.teamCode,
+    matches: overlay.matches ?? base.matches,
+    innings: overlay.innings ?? base.innings,
+    runs: overlay.runs ?? base.runs,
+    highestScore: overlay.highestScore ?? base.highestScore,
+    battingAvg: overlay.battingAvg ?? base.battingAvg,
+    strikeRate: overlay.strikeRate ?? base.strikeRate,
+    hundreds: overlay.hundreds ?? base.hundreds,
+    fifties: overlay.fifties ?? base.fifties,
+    fours: overlay.fours ?? base.fours,
+    sixes: overlay.sixes ?? base.sixes,
+    overs: overlay.overs ?? base.overs,
+    wickets: overlay.wickets ?? base.wickets,
+    economy: overlay.economy ?? base.economy,
+    bowlingAvg: overlay.bowlingAvg ?? base.bowlingAvg,
+    bowlingStrikeRate: overlay.bowlingStrikeRate ?? base.bowlingStrikeRate,
+    bestBowling: overlay.bestBowling ?? base.bestBowling,
+    fourWickets: overlay.fourWickets ?? base.fourWickets,
+    fiveWickets: overlay.fiveWickets ?? base.fiveWickets,
+    catches: overlay.catches ?? base.catches ?? null,
+    stumpings: overlay.stumpings ?? base.stumpings ?? null,
+    runOuts: overlay.runOuts ?? base.runOuts ?? null,
+  });
 
   const upsertAndCollect = async (p: SeedPlayer, addTo2027Squad: boolean) => {
     if (seenSlugs.has(p.slug)) return;
@@ -4112,6 +4327,7 @@ async function runSeed(): Promise<void> {
         role: p.role,
         battingStyle: p.battingStyle,
         bowlingStyle: p.bowlingStyle,
+        imageUrl: p.imageUrl ?? null,
         bio: p.bio,
         sourceUrl: `https://www.iplt20.com/players/${p.slug}`,
         verifiedAt: VERIFIED_DATE,
@@ -4125,6 +4341,7 @@ async function runSeed(): Promise<void> {
           role: p.role,
           battingStyle: p.battingStyle,
           bowlingStyle: p.bowlingStyle,
+          imageUrl: p.imageUrl ?? null,
           bio: p.bio,
           verifiedAt: VERIFIED_DATE,
         },
@@ -4157,34 +4374,90 @@ async function runSeed(): Promise<void> {
       });
     }
 
+    const mergedSeasons = new Map<string, { stat: SeedSeasonStat; isCricbuzzVerified: boolean }>();
     if (p.seasons) {
       for (const st of p.seasons) {
-        seasonStatRows.push({
-          playerId: upserted.id,
-          season: st.season,
-          teamCode: st.teamCode,
-          matches: st.matches,
-          innings: st.innings,
-          runs: st.runs,
-          highestScore: st.highestScore,
-          battingAvg: st.battingAvg,
-          strikeRate: st.strikeRate,
-          hundreds: st.hundreds,
-          fifties: st.fifties,
-          fours: st.fours,
-          sixes: st.sixes,
-          overs: st.overs,
-          wickets: st.wickets,
-          economy: st.economy,
-          bowlingAvg: st.bowlingAvg,
-          bowlingStrikeRate: st.bowlingStrikeRate,
-          bestBowling: st.bestBowling,
-          fourWickets: st.fourWickets,
-          fiveWickets: st.fiveWickets,
-          sourceUrl: st.season >= 2025 ? ESPNCRICINFO_URL : CRICSHEET_URL,
-          verifiedAt: VERIFIED_DATE,
+        mergedSeasons.set(`${st.season}-${st.teamCode}`, {
+          stat: st,
+          isCricbuzzVerified: false,
         });
       }
+    }
+    const cricbuzzSeasons = VERIFIED_SEASON_STATS_BY_SLUG[p.slug];
+    if (cricbuzzSeasons) {
+      for (const st of cricbuzzSeasons) {
+        const key = `${st.season}-${st.teamCode}`;
+        const existing = mergedSeasons.get(key);
+        mergedSeasons.set(key, {
+          stat: existing ? mergeSeasonRow(existing.stat, st) : st,
+          isCricbuzzVerified: true,
+        });
+      }
+    }
+
+    for (const { stat: st, isCricbuzzVerified } of mergedSeasons.values()) {
+      seasonStatRows.push({
+        playerId: upserted.id,
+        season: st.season,
+        teamCode: st.teamCode,
+        matches: st.matches,
+        innings: st.innings,
+        runs: st.runs,
+        highestScore: st.highestScore,
+        battingAvg: st.battingAvg,
+        strikeRate: st.strikeRate,
+        hundreds: st.hundreds,
+        fifties: st.fifties,
+        fours: st.fours,
+        sixes: st.sixes,
+        overs: st.overs,
+        wickets: st.wickets,
+        economy: st.economy,
+        bowlingAvg: st.bowlingAvg,
+        bowlingStrikeRate: st.bowlingStrikeRate,
+        bestBowling: st.bestBowling,
+        fourWickets: st.fourWickets,
+        fiveWickets: st.fiveWickets,
+        catches: st.catches ?? null,
+        stumpings: st.stumpings ?? null,
+        runOuts: st.runOuts ?? null,
+        sourceUrl: isCricbuzzVerified
+          ? CRICBUZZ_SOURCE_URL
+          : st.season >= 2025
+            ? ESPNCRICINFO_URL
+            : CRICSHEET_URL,
+        verifiedAt: VERIFIED_DATE,
+      });
+    }
+
+    const career = CAREER_STATS_BY_SLUG[p.slug];
+    if (career) {
+      careerStatRows.push({
+        playerId: upserted.id,
+        matches: career.matches,
+        innings: career.innings,
+        runs: career.runs,
+        highestScore: career.highestScore,
+        battingAvg: career.battingAvg,
+        strikeRate: career.strikeRate,
+        hundreds: career.hundreds,
+        fifties: career.fifties,
+        fours: career.fours,
+        sixes: career.sixes,
+        overs: career.overs,
+        wickets: career.wickets,
+        economy: career.economy,
+        bowlingAvg: career.bowlingAvg,
+        bowlingStrikeRate: career.bowlingStrikeRate,
+        bestBowling: career.bestBowling,
+        fourWickets: career.fourWickets,
+        fiveWickets: career.fiveWickets,
+        catches: career.catches ?? null,
+        stumpings: career.stumpings ?? null,
+        runOuts: career.runOuts ?? null,
+        sourceUrl: CRICBUZZ_SOURCE_URL,
+        verifiedAt: VERIFIED_DATE,
+      });
     }
 
     if (p.recentMatches) {
@@ -4216,6 +4489,9 @@ async function runSeed(): Promise<void> {
   for (const p of HISTORICAL_LEGENDS) {
     await upsertAndCollect(p, false);
   }
+  for (const p of EXTRA_HISTORICAL_LEGENDS) {
+    await upsertAndCollect({ ...p, auctionPrice: null }, false);
+  }
 
   if (squadRows.length > 0) {
     await db.insert(teamSquads).values(squadRows);
@@ -4225,6 +4501,9 @@ async function runSeed(): Promise<void> {
   }
   if (seasonStatRows.length > 0) {
     await db.insert(playerSeasonStats).values(seasonStatRows);
+  }
+  if (careerStatRows.length > 0) {
+    await db.insert(playerCareerStats).values(careerStatRows);
   }
   if (matchStatRows.length > 0) {
     await db.insert(playerMatchStats).values(matchStatRows);

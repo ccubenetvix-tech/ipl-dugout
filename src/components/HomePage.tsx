@@ -56,7 +56,7 @@ export function HomePage({
         <div className="relative z-10 mx-auto max-w-[1320px] px-4 py-20 sm:px-6 sm:py-28 lg:px-8">
           <div className="max-w-2xl">
             <div className="text-xs font-semibold tracking-wider text-[#20D9FF]">
-              IPL 2027 Strategy & Prediction Rooms
+              WICKETVERSE · IPL 2027 Strategy &amp; Prediction Rooms
             </div>
             <h1 className="mt-3 font-display text-4xl font-extrabold tracking-tight text-[#F8FAFC] sm:text-5xl lg:text-6xl text-balance">
               Your Room. Your XI. Your Predictions.
@@ -339,7 +339,7 @@ export function HomePage({
       <section className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8 space-y-6">
         <div>
           <h2 className="font-display text-2xl font-bold text-[#F8FAFC] sm:text-3xl">
-            How IPL Dugout 2027 Works
+            How WICKETVERSE Works
           </h2>
           <p className="mt-1 text-sm text-[#A3B3C9]">
             Built for friend groups coordinating outside over Google Meet or phone calls.
@@ -379,13 +379,39 @@ export function HomePage({
         </div>
       </section>
 
+      {/* ABOUT SECTION */}
+      <section className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8">
+        <div className="rounded-2xl border border-[#23314F] bg-[#111D32] p-6 sm:p-8 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="max-w-2xl space-y-2">
+            <div className="text-xs font-semibold tracking-wider text-[#20D9FF]">
+              ABOUT WICKETVERSE
+            </div>
+            <h2 className="font-display text-xl font-bold text-[#F8FAFC] sm:text-2xl">
+              Built for Collaborative IPL Strategy
+            </h2>
+            <p className="text-sm leading-relaxed text-[#A3B3C9]">
+              WICKETVERSE brings verified IPL history from 2008 onwards, confirmed 2027 squads, tactical Playing XI planning, real-time room chat with voice notes, and tournament predictions into one dedicated friend-group strategy hub.
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#23314F] bg-[#080F1D] px-5 py-4 text-xs space-y-1 shrink-0">
+            <div className="font-semibold text-[#F8FAFC]">WICKETVERSE</div>
+            <div className="text-[#A3B3C9]">Developed by Sai Vivek</div>
+          </div>
+        </div>
+      </section>
+
       {/* FOOTER */}
       <footer className="mx-auto max-w-[1320px] border-t border-[#23314F] px-4 pt-10 sm:px-6 lg:px-8">
         <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
-          <div>
-            <div className="font-display text-base font-bold text-[#F8FAFC]">IPL Dugout 2027</div>
-            <p className="mt-1 text-xs text-[#A3B3C9]">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <span className="font-display text-base font-bold text-[#F8FAFC]">WICKETVERSE</span>
+            </div>
+            <p className="text-xs text-[#A3B3C9]">
               Privacy Notice: Platform analytics measure aggregate traffic and referral sources without storing raw IP addresses.
+            </p>
+            <p className="text-xs text-[#A3B3C9]/85">
+              Developed by Sai Vivek
             </p>
           </div>
 

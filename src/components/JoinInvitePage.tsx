@@ -1,6 +1,6 @@
 import { Lock, Users } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { apiRequest, getCapturedUtmSource } from '../lib/api.ts';
+import { apiRequest, getCapturedUtmSource, normalizeRoomCodeInput } from '../lib/api.ts';
 import type { RoomInfo, RoomMemberInfo } from '../types/ipl.ts';
 
 interface JoinInvitePageProps {
@@ -14,6 +14,7 @@ export function JoinInvitePage({
   onRoomEntered,
   onNavigateHome,
 }: JoinInvitePageProps) {
+  const normalizedCode = normalizeRoomCodeInput(roomCode);
   const [preview, setPreview] = useState<{
     code: string;
     name: string;
@@ -29,6 +30,13 @@ export function JoinInvitePage({
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setError(null);
+    if (!normalizedCode) {
+      setPreview(null);
+      setError('Invalid invitation link.');
+      setLoading(false);
+      return;
+    }
     apiRequest<{
       room: {
         code: string;
@@ -37,7 +45,7 @@ export function JoinInvitePage({
         maxMembers: number;
         memberCount: number;
       };
-    }>(`/api/rooms/${roomCode}/preview`)
+    }>(`/api/rooms/${encodeURIComponent(normalizedCode)}/preview`)
       .then((res) => {
         if (active) setPreview(res.room);
       })
@@ -50,7 +58,7 @@ export function JoinInvitePage({
     return () => {
       active = false;
     };
-  }, [roomCode]);
+  }, [normalizedCode]);
 
   const handleJoin = async (e: FormEvent) => {
     e.preventDefault();
@@ -63,7 +71,7 @@ export function JoinInvitePage({
           method: 'POST',
           body: JSON.stringify({
             displayName,
-            roomId: roomCode,
+            roomId: normalizedCode,
             utmSource: getCapturedUtmSource(),
           }),
         },
@@ -113,13 +121,22 @@ export function JoinInvitePage({
             </div>
 
             {preview.status !== 'active' ? (
-              <div className="rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 p-4 text-sm text-[#EF4444] flex items-center gap-2">
-                <Lock className="w-4 h-4 shrink-0" />
-                <span>
-                  {preview.status === 'locked'
-                    ? 'This room is locked by the host.'
-                    : 'This room has been closed.'}
-                </span>
+              <div className="space-y-4">
+                <div className="rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 p-4 text-sm text-[#EF4444] flex items-center gap-2">
+                  <Lock className="w-4 h-4 shrink-0" />
+                  <span>
+                    {preview.status === 'locked'
+                      ? 'This room is locked by the host and not accepting new members.'
+                      : 'This room has been permanently closed and cannot be joined. Create a new room to play again.'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onNavigateHome}
+                  className="w-full rounded-lg bg-[#FFC928] px-4 py-2.5 text-sm font-semibold text-[#080F1D] hover:bg-[#ffd552] cursor-pointer"
+                >
+                  Go to Homepage
+                </button>
               </div>
             ) : (
               <form onSubmit={handleJoin} className="space-y-4">

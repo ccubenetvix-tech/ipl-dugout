@@ -1,4 +1,4 @@
-import { Crown, Lock, LockOpen, Save, Trash2, XCircle } from 'lucide-react';
+import { AlertTriangle, Crown, Lock, LockOpen, PlusCircle, Save, Trash2, XCircle } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { apiRequest } from '../lib/api.ts';
 import type { RoomInfo, RoomMemberInfo } from '../types/ipl.ts';
@@ -8,6 +8,7 @@ interface RoomMembersPanelProps {
   currentMember: RoomMemberInfo;
   members: RoomMemberInfo[];
   onRefreshWorkspace: () => Promise<void> | void;
+  onOpenCreateRoom?: () => void;
 }
 
 export function RoomMembersPanel({
@@ -15,11 +16,14 @@ export function RoomMembersPanel({
   currentMember,
   members,
   onRefreshWorkspace,
+  onOpenCreateRoom,
 }: RoomMembersPanelProps) {
   const isHost = currentMember.role === 'host';
+  const isClosed = room.status === 'closed';
   const [nameInput, setNameInput] = useState(room.name);
   const [descInput, setDescInput] = useState(room.description ?? '');
   const [savingSettings, setSavingSettings] = useState(false);
+  const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
   const handleSaveDetails = async (e: FormEvent) => {
@@ -135,7 +139,7 @@ export function RoomMembersPanel({
               </div>
             </div>
 
-            {isHost && m.id !== currentMember.id && (
+            {isHost && !isClosed && m.id !== currentMember.id && (
               <button
                 type="button"
                 onClick={() => handleRemoveMember(m.id)}
@@ -149,13 +153,36 @@ export function RoomMembersPanel({
         ))}
       </div>
 
+      {isClosed && (
+        <section className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="font-display text-base font-bold text-[#F8FAFC]">
+              Room Permanently Closed
+            </h2>
+            <p className="mt-1 text-xs text-[#A3B3C9]">
+              This room was closed{room.closedBy ? ` by ${room.closedBy}` : ''} and cannot be reopened. All chat messages and voice notes have been erased.
+            </p>
+          </div>
+          {onOpenCreateRoom && (
+            <button
+              type="button"
+              onClick={onOpenCreateRoom}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#FFC928] px-4 py-2 text-xs font-bold text-[#080F1D] hover:bg-[#ffd552] shrink-0 cursor-pointer"
+            >
+              <PlusCircle className="w-4 h-4" />
+              Create New Room
+            </button>
+          )}
+        </section>
+      )}
+
       {/* Host Controls */}
-      {isHost && (
+      {isHost && !isClosed && (
         <section className="rounded-xl border border-[#23314F] bg-[#111D32] p-6 space-y-5">
           <div>
             <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">Host Controls</h2>
             <p className="mt-0.5 text-xs text-[#A3B3C9]">
-              Update room details, lock new joins, or close this room.
+              Update room details, lock new joins, or permanently close this room.
             </p>
           </div>
 
@@ -225,16 +252,43 @@ export function RoomMembersPanel({
                 </button>
               )}
 
-              {room.status !== 'closed' && (
+              {!confirmCloseOpen ? (
                 <button
                   type="button"
                   disabled={savingSettings}
-                  onClick={() => handleStatusChange('closed')}
+                  onClick={() => setConfirmCloseOpen(true)}
                   className="inline-flex items-center gap-2 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 px-4 py-2 text-xs font-medium text-[#EF4444] hover:bg-[#EF4444]/20 cursor-pointer"
                 >
                   <XCircle className="w-3.5 h-3.5" />
-                  Close Room
+                  Close Room Permanently
                 </button>
+              ) : (
+                <div className="w-full rounded-xl border border-[#EF4444]/50 bg-[#EF4444]/10 p-4 space-y-3">
+                  <div className="flex items-start gap-2.5 text-xs text-[#F8FAFC]">
+                    <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Permanent action:</strong> Once closed, room <strong>{room.code}</strong> can never be reopened, no one can join or edit it, and all room chat messages and voice notes will be permanently deleted.
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingSettings}
+                      onClick={() => handleStatusChange('closed')}
+                      className="rounded-lg bg-[#EF4444] px-3.5 py-1.5 text-xs font-semibold text-[#F8FAFC] hover:bg-[#dc2626] disabled:opacity-50 cursor-pointer"
+                    >
+                      {savingSettings ? 'Closing...' : 'Yes, Permanently Close Room'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingSettings}
+                      onClick={() => setConfirmCloseOpen(false)}
+                      className="rounded-lg border border-[#23314F] bg-[#080F1D] px-3.5 py-1.5 text-xs text-[#A3B3C9] hover:text-[#F8FAFC] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           </form>

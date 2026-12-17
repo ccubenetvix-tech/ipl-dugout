@@ -49,3 +49,31 @@ export function trackAnalyticsEvent(payload: {
     body: JSON.stringify({ ...payload, utmSource }),
   }).catch(() => {});
 }
+
+export function normalizeRoomCodeInput(raw: string): string {
+  const cleaned = raw.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  if (!cleaned) return '';
+
+  // Extract from pasted invite or room URL (e.g. https://.../join/IPLMSHKW or ?join=IPLMSHKW)
+  const urlPathMatch = cleaned.match(/\/(?:join|invite|rooms?)\/([A-Za-z0-9-]{6,12})/i);
+  if (urlPathMatch) {
+    return urlPathMatch[1].replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  }
+  const queryMatch = cleaned.match(/[?&](?:join|room|roomId|code)=([A-Za-z0-9-]{6,12})/i);
+  if (queryMatch) {
+    return queryMatch[1].replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  }
+
+  // Extract IPL code if user pasted text like "Room ID: IPLMSHKW"
+  const iplMatch = cleaned.match(/\b(IPL[A-Z0-9]{4,7})\b/i);
+  if (iplMatch) {
+    return iplMatch[1].toUpperCase();
+  }
+
+  return cleaned.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+}
+
+export function buildInviteUrl(roomCode: string): string {
+  return `${window.location.origin}/join/${roomCode.trim().toUpperCase()}`;
+}
+

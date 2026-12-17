@@ -6,7 +6,10 @@ import {
   Copy,
   Home,
   LayoutDashboard,
+  Lock,
   Menu,
+  MessageSquare,
+  PlusCircle,
   Send,
   Share2,
   Shield,
@@ -15,12 +18,13 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { apiRequest } from '../lib/api.ts';
-import { formatCountdown, type WorkspacePayload } from '../types/ipl.ts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { apiRequest, buildInviteUrl } from '../lib/api.ts';
+import { formatCountdown, type RoomChatMessage, type WorkspacePayload } from '../types/ipl.ts';
 import { LeaderboardView } from './LeaderboardView.tsx';
 import { PlayersExplorer } from './PlayersExplorer.tsx';
 import { PlayingXiBuilder } from './PlayingXiBuilder.tsx';
+import { RoomChatPanel } from './RoomChatPanel.tsx';
 import { RoomMembersPanel } from './RoomMembersPanel.tsx';
 import { StatsExplorer } from './StatsExplorer.tsx';
 import { TeamsExplorer } from './TeamsExplorer.tsx';
@@ -39,6 +43,7 @@ export type RoomSectionKey =
 interface RoomWorkspaceProps {
   roomCode: string;
   onNavigateHome: () => void;
+  onOpenCreateRoom: () => void;
   onRequireJoin: (code: string) => void;
 }
 
@@ -56,6 +61,7 @@ const ROOM_SECTIONS: { key: RoomSectionKey; label: string; icon: typeof LayoutDa
 export function RoomWorkspace({
   roomCode,
   onNavigateHome,
+  onOpenCreateRoom,
   onRequireJoin,
 }: RoomWorkspaceProps) {
   const [section, setSection] = useState<RoomSectionKey>('overview');
@@ -70,11 +76,51 @@ export function RoomWorkspace({
   const [copiedId, setCopiedId] = useState(false);
   const [countdown, setCountdown] = useState('');
 
+  // Room Chat state
+  const [chatOpen, setChatOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
+  const [chatMessages, setChatMessages] = useState<RoomChatMessage[]>([]);
+  const [loadingChat, setLoadingChat] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const chatOpenRef = useRef(chatOpen);
+  chatOpenRef.current = chatOpen;
+
+  const appendChatMessage = useCallback(
+    (incoming: RoomChatMessage, currentMemberId?: number) => {
+      setChatMessages((prev) => {
+        if (prev.some((m) => m.id === incoming.id)) return prev;
+        if (!chatOpenRef.current && currentMemberId && incoming.memberId !== currentMemberId) {
+          setUnreadCount((c) => c + 1);
+        }
+        return [...prev, incoming];
+      });
+    },
+    [],
+  );
+
+  const fetchChatHistory = useCallback(async () => {
+    setLoadingChat(true);
+    try {
+      const data = await apiRequest<{ messages: RoomChatMessage[] }>(`/api/rooms/${roomCode}/chat`);
+      setChatMessages(data.messages);
+    } catch {
+      setChatMessages([]);
+    } finally {
+      setLoadingChat(false);
+    }
+  }, [roomCode]);
+
   const fetchWorkspace = useCallback(async () => {
     try {
       const data = await apiRequest<WorkspacePayload>(`/api/rooms/${roomCode}/workspace`);
       setWorkspace(data);
       setError(null);
+      if (data.room.status === 'closed') {
+        setChatMessages([]);
+        setUnreadCount(0);
+        setShareOpen(false);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to open room.';
       if (msg.toLowerCase().includes('session') || msg.toLowerCase().includes('active')) {
@@ -89,8 +135,22 @@ export function RoomWorkspace({
 
   useEffect(() => {
     setLoading(true);
+    setChatMessages([]);
+    setUnreadCount(0);
     fetchWorkspace();
   }, [fetchWorkspace]);
+
+  const workspaceStatus = workspace?.room.status;
+  const currentMemberId = workspace?.currentMember.id;
+
+  useEffect(() => {
+    if (!workspaceStatus || workspaceStatus === 'closed') {
+      setChatMessages([]);
+      setUnreadCount(0);
+      return;
+    }
+    fetchChatHistory();
+  }, [workspaceStatus, fetchChatHistory]);
 
   // Countdown tick
   useEffect(() => {
@@ -101,9 +161,9 @@ export function RoomWorkspace({
     return () => clearInterval(timer);
   }, [workspace?.room.predictionLockAt]);
 
-  // Real-time WebSocket presence connection
+  // Real-time WebSocket presence & chat connection (disabled when room is closed)
   useEffect(() => {
-    if (!workspace) return;
+    if (!workspace || workspace.room.status === 'closed') return;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${proto}//${window.location.host}/ws?room=${encodeURIComponent(roomCode)}`;
     const ws = new WebSocket(wsUrl);
@@ -119,6 +179,13 @@ export function RoomWorkspace({
         const msg = JSON.parse(evt.data);
         if (msg.event === 'presence:update' && Array.isArray(msg.payload?.onlineMemberIds)) {
           setOnlineIds(msg.payload.onlineMemberIds);
+        } else if (msg.event === 'chat:message' && msg.payload) {
+          appendChatMessage(msg.payload as RoomChatMessage, currentMemberId);
+        } else if (msg.event === 'room:closed') {
+          setChatMessages([]);
+          setUnreadCount(0);
+          setShareOpen(false);
+          fetchWorkspace();
         } else if (msg.event === 'room:updated') {
           fetchWorkspace();
         } else if (msg.event === 'member:removed') {
@@ -133,7 +200,15 @@ export function RoomWorkspace({
       clearInterval(heartbeat);
       ws.close();
     };
-  }, [roomCode, Boolean(workspace), fetchWorkspace, onRequireJoin]);
+  }, [
+    roomCode,
+    Boolean(workspace),
+    workspaceStatus,
+    currentMemberId,
+    appendChatMessage,
+    fetchWorkspace,
+    onRequireJoin,
+  ]);
 
   const membersWithLivePresence = useMemo(() => {
     if (!workspace) return [];
@@ -189,7 +264,7 @@ export function RoomWorkspace({
   }
 
   const { room, currentMember } = workspace;
-  const inviteUrl = `${window.location.origin}/join/${room.code}`;
+  const inviteUrl = buildInviteUrl(room.code);
 
   return (
     <div className="min-h-screen bg-[#080F1D] text-[#F8FAFC] flex flex-col lg:flex-row">
@@ -199,9 +274,14 @@ export function RoomWorkspace({
           <button
             type="button"
             onClick={onNavigateHome}
-            className="font-display text-base font-bold text-[#F8FAFC] hover:text-[#20D9FF] cursor-pointer"
+            className="text-left cursor-pointer group"
           >
-            IPL Dugout 2027
+            <div className="font-display text-base font-bold text-[#F8FAFC] group-hover:text-[#20D9FF]">
+              WICKETVERSE
+            </div>
+            <div className="text-[10px] font-semibold tracking-wider text-[#20D9FF]/80">
+              IPL 2027 Strategy
+            </div>
           </button>
         </div>
 
@@ -288,14 +368,42 @@ export function RoomWorkspace({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setShareOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#FFC928] px-3.5 py-2 text-xs font-semibold text-[#080F1D] hover:bg-[#ffd552] cursor-pointer"
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                Share
-              </button>
+              {room.status !== 'closed' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatOpen((v) => {
+                      const next = !v;
+                      if (next) setUnreadCount(0);
+                      return next;
+                    });
+                  }}
+                  className={`relative inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                    chatOpen
+                      ? 'border-[#20D9FF] bg-[#192A43] text-[#20D9FF]'
+                      : 'border-[#23314F] bg-[#111D32] text-[#F8FAFC] hover:border-[#20D9FF]'
+                  }`}
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Chat</span>
+                  {!chatOpen && unreadCount > 0 && (
+                    <span className="ml-0.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-[#22C55E] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#080F1D]">
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {room.status !== 'closed' && (
+                <button
+                  type="button"
+                  onClick={() => setShareOpen((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#FFC928] px-3.5 py-2 text-xs font-semibold text-[#080F1D] hover:bg-[#ffd552] cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  Share
+                </button>
+              )}
             </div>
           </div>
 
@@ -346,7 +454,7 @@ export function RoomWorkspace({
                 </button>
                 <a
                   href={`https://wa.me/?text=${encodeURIComponent(
-                    `Join "${room.name}" on IPL Dugout 2027!\nRoom ID: ${room.code}\n${inviteUrl}?utm_source=whatsapp`,
+                    `Join "${room.name}" on WICKETVERSE!\nRoom ID: ${room.code}\n${inviteUrl}?utm_source=whatsapp`,
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -357,7 +465,7 @@ export function RoomWorkspace({
                 <a
                   href={`https://t.me/share/url?url=${encodeURIComponent(
                     `${inviteUrl}?utm_source=telegram`,
-                  )}&text=${encodeURIComponent(`Join "${room.name}" on IPL Dugout 2027! Room ID: ${room.code}`)}`}
+                  )}&text=${encodeURIComponent(`Join "${room.name}" on WICKETVERSE! Room ID: ${room.code}`)}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 rounded-lg border border-[#20D9FF]/40 bg-[#20D9FF]/10 px-3 py-1.5 text-xs font-medium text-[#20D9FF]"
@@ -370,14 +478,38 @@ export function RoomWorkspace({
         </header>
 
         {/* Main Workspace Content */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1240px] w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1240px] w-full mx-auto space-y-6">
+          {room.status === 'closed' && (
+            <div className="rounded-xl border border-[#EF4444]/50 bg-[#EF4444]/10 p-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <Lock className="w-5 h-5 text-[#EF4444] shrink-0 mt-0.5" />
+                <div>
+                  <h2 className="font-display text-base font-bold text-[#F8FAFC]">
+                    This Room Is Permanently Closed (Read-Only)
+                  </h2>
+                  <p className="mt-1 text-xs text-[#A3B3C9]">
+                    Closed rooms cannot be reopened, joined, or edited, and all room chat messages &amp; voice notes have been permanently deleted. Create a new room to play again.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenCreateRoom}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#FFC928] px-4 py-2 text-xs font-bold text-[#080F1D] hover:bg-[#ffd552] shrink-0 cursor-pointer"
+              >
+                <PlusCircle className="w-4 h-4" />
+                Create New Room
+              </button>
+            </div>
+          )}
+
           {section === 'overview' && (
             <div className="space-y-6">
               <div className="rounded-xl border border-[#23314F] bg-[#111D32] p-6">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <div className="font-mono text-xs text-[#20D9FF]">
-                      Room {room.code} · {room.status.toUpperCase()}
+                      Room {room.code} · {room.status === 'closed' ? 'PERMANENTLY CLOSED' : room.status.toUpperCase()}
                     </div>
                     <h1 className="mt-1 font-display text-2xl font-bold text-[#F8FAFC]">
                       {room.name}
@@ -386,15 +518,17 @@ export function RoomWorkspace({
                       <p className="mt-1 text-sm text-[#A3B3C9]">{room.description}</p>
                     )}
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShareOpen(true)}
-                      className="inline-flex items-center gap-2 rounded-lg bg-[#FFC928] px-4 py-2 text-xs font-semibold text-[#080F1D] cursor-pointer"
-                    >
-                      <Share2 className="w-4 h-4" /> Invite Friends
-                    </button>
-                  </div>
+                  {room.status !== 'closed' && (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShareOpen(true)}
+                        className="inline-flex items-center gap-2 rounded-lg bg-[#FFC928] px-4 py-2 text-xs font-semibold text-[#080F1D] cursor-pointer"
+                      >
+                        <Share2 className="w-4 h-4" /> Invite Friends
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-6 grid grid-cols-2 gap-4 border-t border-[#23314F] pt-5 sm:grid-cols-4">
@@ -529,6 +663,7 @@ export function RoomWorkspace({
           {section === 'xi-builder' && (
             <PlayingXiBuilder
               roomCode={room.code}
+              isRoomClosed={room.status === 'closed'}
               myXis={workspace.myXis}
               sharedXis={workspace.sharedXis}
               onRefreshWorkspace={fetchWorkspace}
@@ -538,6 +673,7 @@ export function RoomWorkspace({
           {section === 'predictions' && (
             <TournamentPredictions
               roomCode={room.code}
+              isRoomClosed={room.status === 'closed'}
               predictionLockAt={room.predictionLockAt}
               isPredictionLocked={Boolean(room.isPredictionLocked)}
               myPredictions={workspace.myPredictions}
@@ -559,10 +695,25 @@ export function RoomWorkspace({
               currentMember={currentMember}
               members={membersWithLivePresence}
               onRefreshWorkspace={fetchWorkspace}
+              onOpenCreateRoom={onOpenCreateRoom}
             />
           )}
         </main>
       </div>
+
+      {/* Collapsible Side Room Chat Panel */}
+      <RoomChatPanel
+        roomCode={room.code}
+        roomName={room.name}
+        roomStatus={room.status}
+        currentMemberId={currentMember.id}
+        onlineCount={onlineCount}
+        messages={chatMessages}
+        loadingHistory={loadingChat}
+        isOpen={chatOpen && room.status !== 'closed'}
+        onClose={() => setChatOpen(false)}
+        onMessageCreated={(m) => appendChatMessage(m, currentMember.id)}
+      />
 
       {/* Compact Mobile Bottom Navigation Bar */}
       <nav
@@ -594,6 +745,26 @@ export function RoomWorkspace({
             </button>
           );
         })}
+        {room.status !== 'closed' && (
+          <button
+            type="button"
+            onClick={() => {
+              setChatOpen(true);
+              setUnreadCount(0);
+            }}
+            className={`relative flex flex-col items-center gap-0.5 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+              chatOpen ? 'text-[#20D9FF]' : 'text-[#A3B3C9]'
+            }`}
+          >
+            <MessageSquare className="w-4 h-4" />
+            <span>Chat</span>
+            {!chatOpen && unreadCount > 0 && (
+              <span className="absolute -top-0.5 right-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#22C55E] px-1 font-mono text-[9px] font-bold text-[#080F1D]">
+                {unreadCount > 9 ? '9+' : unreadCount}
+              </span>
+            )}
+          </button>
+        )}
       </nav>
     </div>
   );

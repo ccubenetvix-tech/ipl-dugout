@@ -5,6 +5,7 @@ import {
   coaches,
   dataSources,
   matches,
+  playerCareerStats,
   playerFranchises,
   playerMatchStats,
   playerSeasonStats,
@@ -87,6 +88,7 @@ router.get('/teams/:code', async (req, res) => {
         isCaptain: teamSquads.isCaptain,
         isViceCaptain: teamSquads.isViceCaptain,
         isWicketkeeper: teamSquads.isWicketkeeper,
+        imageUrl: players.imageUrl,
         sourceUrl: teamSquads.sourceUrl,
         verifiedAt: teamSquads.verifiedAt,
       })
@@ -138,6 +140,7 @@ router.get('/players', async (req, res) => {
         isCaptain: teamSquads.isCaptain,
         isViceCaptain: teamSquads.isViceCaptain,
         isWicketkeeper: teamSquads.isWicketkeeper,
+        imageUrl: players.imageUrl,
         sourceUrl: players.sourceUrl,
         verifiedAt: players.verifiedAt,
       })
@@ -209,6 +212,12 @@ router.get('/players/:slug', async (req, res) => {
       .orderBy(desc(playerMatchStats.matchDate))
       .limit(5);
 
+    const [careerStats] = await db
+      .select()
+      .from(playerCareerStats)
+      .where(eq(playerCareerStats.playerId, player.id))
+      .limit(1);
+
     const franchises = await db
       .select()
       .from(playerFranchises)
@@ -219,6 +228,7 @@ router.get('/players/:slug', async (req, res) => {
       player,
       squad2027: squad2027 ?? null,
       currentTeam,
+      careerStats: careerStats ?? null,
       seasonStats,
       recentMatches,
       franchises,
@@ -263,6 +273,10 @@ router.get('/stats', async (req, res) => {
         bestBowling: playerSeasonStats.bestBowling,
         fourWickets: playerSeasonStats.fourWickets,
         fiveWickets: playerSeasonStats.fiveWickets,
+        catches: playerSeasonStats.catches,
+        stumpings: playerSeasonStats.stumpings,
+        runOuts: playerSeasonStats.runOuts,
+        imageUrl: players.imageUrl,
         sourceUrl: playerSeasonStats.sourceUrl,
         verifiedAt: playerSeasonStats.verifiedAt,
       })
@@ -270,6 +284,78 @@ router.get('/stats', async (req, res) => {
       .innerJoin(players, eq(playerSeasonStats.playerId, players.id))
       .where(seasonNum && !Number.isNaN(seasonNum) ? eq(playerSeasonStats.season, seasonNum) : undefined)
       .orderBy(desc(playerSeasonStats.runs), desc(playerSeasonStats.wickets));
+
+    const careerRaw = await db
+      .select({
+        playerId: players.id,
+        slug: players.slug,
+        name: players.name,
+        country: players.country,
+        isOverseas: players.isOverseas,
+        role: players.role,
+        teamCode2027: teamSquads.teamCode,
+        matches: playerCareerStats.matches,
+        innings: playerCareerStats.innings,
+        runs: playerCareerStats.runs,
+        highestScore: playerCareerStats.highestScore,
+        battingAvg: playerCareerStats.battingAvg,
+        strikeRate: playerCareerStats.strikeRate,
+        hundreds: playerCareerStats.hundreds,
+        fifties: playerCareerStats.fifties,
+        fours: playerCareerStats.fours,
+        sixes: playerCareerStats.sixes,
+        overs: playerCareerStats.overs,
+        wickets: playerCareerStats.wickets,
+        economy: playerCareerStats.economy,
+        bowlingAvg: playerCareerStats.bowlingAvg,
+        bowlingStrikeRate: playerCareerStats.bowlingStrikeRate,
+        bestBowling: playerCareerStats.bestBowling,
+        fourWickets: playerCareerStats.fourWickets,
+        fiveWickets: playerCareerStats.fiveWickets,
+        catches: playerCareerStats.catches,
+        stumpings: playerCareerStats.stumpings,
+        runOuts: playerCareerStats.runOuts,
+        imageUrl: players.imageUrl,
+        sourceUrl: playerCareerStats.sourceUrl,
+        verifiedAt: playerCareerStats.verifiedAt,
+      })
+      .from(playerCareerStats)
+      .innerJoin(players, eq(playerCareerStats.playerId, players.id))
+      .leftJoin(
+        teamSquads,
+        and(eq(teamSquads.playerId, players.id), eq(teamSquads.season, 2027)),
+      )
+      .orderBy(desc(playerCareerStats.runs), desc(playerCareerStats.wickets));
+
+    const franchiseRows = await db
+      .select({
+        playerId: playerFranchises.playerId,
+        teamCode: playerFranchises.teamCode,
+        fromYear: playerFranchises.fromYear,
+        toYear: playerFranchises.toYear,
+      })
+      .from(playerFranchises)
+      .orderBy(asc(playerFranchises.fromYear));
+
+    const franchiseHistoryMap = new Map<number, string[]>();
+    const lastFranchiseMap = new Map<number, string>();
+    for (const f of franchiseRows) {
+      const list = franchiseHistoryMap.get(f.playerId) ?? [];
+      if (!list.includes(f.teamCode)) list.push(f.teamCode);
+      franchiseHistoryMap.set(f.playerId, list);
+      lastFranchiseMap.set(f.playerId, f.teamCode);
+    }
+
+    const careerRecords = careerRaw.map((c) => {
+      const teamsList = franchiseHistoryMap.get(c.playerId) ?? [];
+      const primaryTeam = c.teamCode2027 ?? lastFranchiseMap.get(c.playerId) ?? 'IPL';
+      return {
+        ...c,
+        season: 2026,
+        teamCode: primaryTeam,
+        franchisesLabel: teamsList.length > 0 ? teamsList.join(' · ') : primaryTeam,
+      };
+    });
 
     const sources = await db.select().from(dataSources);
     const matchRows = await db
@@ -280,6 +366,7 @@ router.get('/stats', async (req, res) => {
 
     res.json({
       season: seasonParam,
+      careerRecords,
       records: rows,
       matches: matchRows,
       sources,

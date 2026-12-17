@@ -1,6 +1,6 @@
 import { Check, Copy, Link2, Send, Share2, X } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
-import { apiRequest, getCapturedUtmSource } from '../lib/api.ts';
+import { useEffect, useState, type FormEvent } from 'react';
+import { apiRequest, buildInviteUrl, getCapturedUtmSource, normalizeRoomCodeInput } from '../lib/api.ts';
 import type { RoomInfo, RoomMemberInfo } from '../types/ipl.ts';
 
 interface CreateRoomModalProps {
@@ -22,21 +22,19 @@ export function CreateRoomModal({ open, onClose, onRoomEntered }: CreateRoomModa
 
   if (!open) return null;
 
-  const inviteUrl = createdResult
-    ? `${window.location.origin}/join/${createdResult.room.code}`
-    : '';
+  const inviteUrl = createdResult ? buildInviteUrl(createdResult.room.code) : '';
 
   const telegramShareHref = createdResult
     ? `https://t.me/share/url?url=${encodeURIComponent(
         `${inviteUrl}?utm_source=telegram`,
       )}&text=${encodeURIComponent(
-        `Join my IPL Dugout 2027 strategy room "${createdResult.room.name}"! Room ID: ${createdResult.room.code}`,
+        `Join my WICKETVERSE strategy room "${createdResult.room.name}"! Room ID: ${createdResult.room.code}`,
       )}`
     : '#';
 
   const whatsappShareHref = createdResult
     ? `https://wa.me/?text=${encodeURIComponent(
-        `Join my IPL Dugout 2027 room "${createdResult.room.name}"!\nRoom ID: ${createdResult.room.code}\nInvite Link: ${inviteUrl}?utm_source=whatsapp`,
+        `Join my WICKETVERSE room "${createdResult.room.name}"!\nRoom ID: ${createdResult.room.code}\nInvite Link: ${inviteUrl}?utm_source=whatsapp`,
       )}`
     : '#';
 
@@ -270,11 +268,24 @@ export function JoinRoomModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (open) {
+      setRoomId(initialRoomCode);
+      setError(null);
+    }
+  }, [open, initialRoomCode]);
+
   if (!open) return null;
 
   const handleJoin = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    const normalizedCode = normalizeRoomCodeInput(roomId);
+    if (!/^[A-Z0-9]{6,10}$/.test(normalizedCode)) {
+      setError('Please enter a valid 8-character Room ID (e.g., IPL7X92K) or paste an invite link.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const data = await apiRequest<{ room: RoomInfo; member: RoomMemberInfo }>(
@@ -283,7 +294,7 @@ export function JoinRoomModal({
           method: 'POST',
           body: JSON.stringify({
             displayName,
-            roomId: roomId.toUpperCase().trim(),
+            roomId: normalizedCode,
             utmSource: getCapturedUtmSource(),
           }),
         },
@@ -350,11 +361,14 @@ export function JoinRoomModal({
               id="join-room-id"
               type="text"
               required
-              maxLength={10}
+              maxLength={200}
               value={roomId}
-              onChange={(e) => setRoomId(e.target.value.toUpperCase())}
-              placeholder="e.g. IPL7X92K"
-              className="mt-1.5 w-full rounded-lg border border-[#23314F] bg-[#080F1D] px-3.5 py-2.5 font-mono text-sm uppercase tracking-widest text-[#F8FAFC] placeholder:text-[#A3B3C9]/50 focus:border-[#20D9FF] focus:outline-none"
+              onChange={(e) => {
+                const val = e.target.value;
+                setRoomId(val.includes('/') || val.includes('?') ? val : val.toUpperCase());
+              }}
+              placeholder="e.g. IPL7X92K or paste invite link"
+              className="mt-1.5 w-full rounded-lg border border-[#23314F] bg-[#080F1D] px-3.5 py-2.5 font-mono text-sm tracking-widest text-[#F8FAFC] placeholder:text-[#A3B3C9]/50 focus:border-[#20D9FF] focus:outline-none"
             />
           </div>
 

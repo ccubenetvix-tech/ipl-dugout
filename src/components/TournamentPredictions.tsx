@@ -11,6 +11,7 @@ import {
 
 interface TournamentPredictionsProps {
   roomCode: string;
+  isRoomClosed?: boolean;
   predictionLockAt: string;
   isPredictionLocked: boolean;
   myPredictions: PredictionEntry[];
@@ -20,6 +21,7 @@ interface TournamentPredictionsProps {
 
 export function TournamentPredictions({
   roomCode,
+  isRoomClosed = false,
   predictionLockAt,
   isPredictionLocked,
   myPredictions,
@@ -58,9 +60,10 @@ export function TournamentPredictions({
     return m;
   }, [myPredictions]);
 
-  const locked = isPredictionLocked || countdown.locked;
+  const locked = isRoomClosed || isPredictionLocked || countdown.locked;
 
   const handleSave = async (categoryKey: string) => {
+    if (locked) return;
     const selected = drafts[categoryKey];
     if (!selected || !selected.value) return;
     setSavingKey(categoryKey);

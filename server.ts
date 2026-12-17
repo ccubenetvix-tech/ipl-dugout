@@ -7,10 +7,14 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { and, eq } from 'drizzle-orm';
 import iplRouter from './src/routes/ipl.ts';
 import roomsRouter, { registerRoomRealtimeHooks } from './src/routes/rooms.ts';
-import adminRouter, { registerAdminRealtimeMetrics } from './src/routes/admin.ts';
+import adminRouter, {
+  registerAdminRealtimeMetrics,
+  registerAdminRoomCloseHook,
+} from './src/routes/admin.ts';
 import analyticsRouter from './src/routes/analytics.ts';
 import { db } from './src/db/index.ts';
 import { roomMembers, rooms } from './src/db/schema.ts';
+import { sweepClosedRoomAudio } from './src/lib/room-cleanup.ts';
 import { hashSessionToken, parseCookie, ROOM_COOKIE_NAME } from './src/middleware/auth.ts';
 
 dotenv.config();
@@ -24,7 +28,7 @@ app.use(express.json({ limit: '1mb' }));
 
 // API routes
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'ipl-dugout-2027' });
+  res.json({ ok: true, service: 'wicketverse' });
 });
 
 app.use('/api/ipl', iplRouter);
@@ -84,16 +88,31 @@ function disconnectMemberSocket(roomCode: string, memberId: number) {
   }
 }
 
+function closeRoomSockets(roomCode: string) {
+  const clients = roomSockets.get(roomCode);
+  if (!clients) return;
+  for (const c of Array.from(clients)) {
+    if (c.ws.readyState === WebSocket.OPEN) {
+      c.ws.send(JSON.stringify({ event: 'room:closed', payload: { roomCode } }));
+    }
+    c.ws.close(4003, 'Room permanently closed');
+  }
+  roomSockets.delete(roomCode);
+}
+
 registerRoomRealtimeHooks({
   broadcast: broadcastRoomEvent,
   getOnlineIds: getOnlineMemberIds,
   disconnectMember: disconnectMemberSocket,
+  closeRoomSockets,
 });
 
 registerAdminRealtimeMetrics(() => ({
   current: getCurrentTotalSockets(),
   peak: peakConcurrentUsers,
 }));
+
+registerAdminRoomCloseHook(closeRoomSockets);
 
 const wss = new WebSocketServer({ server, path: '/ws' });
 
@@ -189,6 +208,11 @@ wss.on('connection', async (ws, req) => {
 });
 
 async function startServer() {
+  await sweepClosedRoomAudio();
+  setInterval(() => {
+    sweepClosedRoomAudio().catch(() => {});
+  }, 60_000).unref();
+
   if (process.env['NODE_ENV'] !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -206,7 +230,7 @@ async function startServer() {
 
   const PORT = Number(process.env['PORT'] ?? 3000);
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`IPL Dugout 2027 server listening on http://0.0.0.0:${PORT}`);
+    console.log(`WICKETVERSE server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

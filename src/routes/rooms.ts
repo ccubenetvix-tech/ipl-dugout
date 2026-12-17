@@ -1,5 +1,6 @@
 import crypto from 'crypto';
-import { Router } from 'express';
+import fs from 'fs/promises';
+import express, { Router } from 'express';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
@@ -8,11 +9,17 @@ import {
   playingXis,
   predictions,
   roomActivities,
+  roomChatMessages,
   roomMembers,
   rooms,
   teamSquads,
 } from '../db/schema.ts';
 import { ensureIplSeeded } from '../db/seed-ipl.ts';
+import {
+  permanentlyCloseRoom,
+  resolveRoomAudioDir,
+  resolveRoomAudioFile,
+} from '../lib/room-cleanup.ts';
 import {
   generateSessionToken,
   getCookieOptions,
@@ -29,19 +36,23 @@ import { checkRateLimit } from './analytics.ts';
 type RoomBroadcastFn = (roomCode: string, event: string, payload: unknown) => void;
 type OnlineSetFn = (roomCode: string) => Set<number>;
 type DisconnectMemberFn = (roomCode: string, memberId: number) => void;
+type CloseRoomSocketsFn = (roomCode: string) => void;
 
 let broadcastToRoom: RoomBroadcastFn = () => {};
 let getOnlineMemberIds: OnlineSetFn = () => new Set<number>();
 let disconnectMemberSocket: DisconnectMemberFn = () => {};
+let closeRoomSockets: CloseRoomSocketsFn = () => {};
 
 export function registerRoomRealtimeHooks(hooks: {
   broadcast: RoomBroadcastFn;
   getOnlineIds: OnlineSetFn;
   disconnectMember: DisconnectMemberFn;
+  closeRoomSockets: CloseRoomSocketsFn;
 }) {
   broadcastToRoom = hooks.broadcast;
   getOnlineMemberIds = hooks.getOnlineIds;
   disconnectMemberSocket = hooks.disconnectMember;
+  closeRoomSockets = hooks.closeRoomSockets;
 }
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Excludes O, 0, I, 1
@@ -53,6 +64,25 @@ function generateRoomCode(): string {
     suffix += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
   }
   return `IPL${suffix}`;
+}
+
+function normalizeRoomCode(raw: string): string {
+  const cleaned = raw.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  if (!cleaned) return '';
+
+  const urlPathMatch = cleaned.match(/\/(?:join|invite|rooms?)\/([A-Za-z0-9-]{6,12})/i);
+  if (urlPathMatch) {
+    return urlPathMatch[1].replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  }
+  const queryMatch = cleaned.match(/[?&](?:join|room|roomId|code)=([A-Za-z0-9-]{6,12})/i);
+  if (queryMatch) {
+    return queryMatch[1].replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  }
+  const iplMatch = cleaned.match(/\b(IPL[A-Z0-9]{4,7})\b/i);
+  if (iplMatch) {
+    return iplMatch[1].toUpperCase();
+  }
+  return cleaned.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 }
 
 function getInitials(name: string): string {
@@ -279,7 +309,7 @@ router.post('/join', async (req, res) => {
     }
 
     const displayName = String(req.body?.displayName ?? '').trim();
-    const code = String(req.body?.roomId ?? '').toUpperCase().trim();
+    const code = normalizeRoomCode(String(req.body?.roomId ?? ''));
     const utmSource = String(req.body?.utmSource ?? 'direct').toLowerCase();
 
     if (displayName.length < 2 || displayName.length > 32) {
@@ -287,7 +317,9 @@ router.post('/join', async (req, res) => {
       return;
     }
     if (!/^[A-Z0-9]{6,10}$/.test(code)) {
-      res.status(400).json({ error: 'Please enter a valid 8-character Room ID (e.g., IPL7X92K).' });
+      res.status(400).json({
+        error: 'Invalid Room ID. Please enter the 8-character Room ID (e.g., IPL7X92K) or paste the invite link.',
+      });
       return;
     }
 
@@ -318,7 +350,10 @@ router.post('/join', async (req, res) => {
       }
 
       if (roomRow.status === 'closed') {
-        return { errorStatus: 403, errorMsg: 'This room has been closed.' } as const;
+        return {
+          errorStatus: 403,
+          errorMsg: 'This room has been permanently closed and cannot be joined. Create a new room to play again.',
+        } as const;
       }
 
       // If caller is already an active member of this room, let them re-enter cleanly
@@ -462,7 +497,7 @@ router.post('/join', async (req, res) => {
 // GET /api/rooms/:code/preview - Public lightweight metadata before joining via invite URL
 router.get('/:code/preview', async (req, res) => {
   try {
-    const code = req.params.code.toUpperCase().trim();
+    const code = normalizeRoomCode(req.params.code);
     const [room] = await db
       .select({
         code: rooms.code,
@@ -617,12 +652,39 @@ router.get('/:code/workspace', requireRoomMember, async (req: RoomMemberRequest,
   }
 });
 
-// PATCH /api/rooms/:code/settings - Host edits room name, description, or status (lock/close)
+// PATCH /api/rooms/:code/settings - Host edits room name, description, or status (lock/permanent close)
 router.patch('/:code/settings', requireRoomMember, async (req: RoomMemberRequest, res) => {
   try {
     const { room, member } = req.roomContext!;
     if (member.role !== 'host') {
       res.status(403).json({ error: 'Only the room host can update room settings.' });
+      return;
+    }
+
+    if (room.status === 'closed') {
+      res.status(403).json({
+        error: 'This room is permanently closed and cannot be reopened or modified.',
+      });
+      return;
+    }
+
+    if (req.body?.status === 'closed') {
+      const closedResult = await permanentlyCloseRoom({
+        roomCode: room.code,
+        closedByLabel: `Host (${member.displayName})`,
+        actorMemberId: member.id,
+        actorName: member.displayName,
+        actionType: 'room_closed',
+        summary: `${member.displayName} permanently closed this room`,
+      });
+
+      if (closedResult.notFound) {
+        res.status(404).json({ error: 'Room not found.' });
+        return;
+      }
+
+      closeRoomSockets(room.code);
+      res.json({ room: closedResult.room, permanentlyClosed: true });
       return;
     }
 
@@ -633,7 +695,7 @@ router.patch('/:code/settings', requireRoomMember, async (req: RoomMemberRequest
     if (typeof req.body?.description === 'string') {
       updates.description = req.body.description.trim().slice(0, 200);
     }
-    if (typeof req.body?.status === 'string' && ['active', 'locked', 'closed'].includes(req.body.status)) {
+    if (typeof req.body?.status === 'string' && ['active', 'locked'].includes(req.body.status)) {
       updates.status = req.body.status;
     }
 
@@ -1039,6 +1101,234 @@ router.put('/:code/predictions', requireRoomMember, async (req: RoomMemberReques
   } catch (error) {
     console.error('Save prediction error:', error);
     res.status(500).json({ error: 'Failed to save prediction.' });
+  }
+});
+
+// Helper to serialize chat message strictly without exposing internal storage filenames
+function serializeChatMessage(roomCode: string, row: typeof roomChatMessages.$inferSelect) {
+  return {
+    id: row.id,
+    roomId: row.roomId,
+    memberId: row.memberId,
+    senderName: row.senderName,
+    senderInitials: row.senderInitials,
+    messageType: row.messageType === 'audio' ? ('audio' as const) : ('text' as const),
+    body: row.body,
+    audioDurationSec: row.audioDurationSec,
+    audioMimeType: row.audioMimeType,
+    audioUrl:
+      row.messageType === 'audio' ? `/api/rooms/${roomCode}/chat/audio/${row.id}` : null,
+    createdAt: row.createdAt,
+  };
+}
+
+const ALLOWED_AUDIO_MIME_EXT: Record<string, { mime: string; ext: string }> = {
+  'audio/webm': { mime: 'audio/webm', ext: 'webm' },
+  'video/webm': { mime: 'audio/webm', ext: 'webm' },
+  'audio/ogg': { mime: 'audio/ogg', ext: 'ogg' },
+  'audio/mp4': { mime: 'audio/mp4', ext: 'm4a' },
+  'audio/x-m4a': { mime: 'audio/mp4', ext: 'm4a' },
+  'audio/aac': { mime: 'audio/aac', ext: 'aac' },
+  'audio/mpeg': { mime: 'audio/mpeg', ext: 'mp3' },
+  'audio/wav': { mime: 'audio/wav', ext: 'wav' },
+};
+
+const audioUploadParser = express.raw({
+  type: ['audio/*', 'video/webm', 'application/octet-stream'],
+  limit: '5mb',
+});
+
+// GET /api/rooms/:code/chat - Load isolated room chat history (blocked when closed)
+router.get('/:code/chat', requireRoomMember, async (req: RoomMemberRequest, res) => {
+  try {
+    const { room } = req.roomContext!;
+    if (room.status === 'closed') {
+      res.status(403).json({ error: 'Chat is permanently unavailable because this room is closed.' });
+      return;
+    }
+
+    const rows = await db
+      .select()
+      .from(roomChatMessages)
+      .where(eq(roomChatMessages.roomId, room.id))
+      .orderBy(desc(roomChatMessages.createdAt))
+      .limit(250);
+
+    const chronological = rows.reverse().map((r) => serializeChatMessage(room.code, r));
+    res.json({ messages: chronological });
+  } catch (error) {
+    console.error('Load room chat error:', error);
+    res.status(500).json({ error: 'Failed to load room chat.' });
+  }
+});
+
+// POST /api/rooms/:code/chat - Send a real-time text message scoped strictly to this room
+router.post('/:code/chat', requireRoomMember, async (req: RoomMemberRequest, res) => {
+  try {
+    const { room, member } = req.roomContext!;
+    if (room.status === 'closed') {
+      res.status(403).json({ error: 'Chat is permanently unavailable because this room is closed.' });
+      return;
+    }
+
+    const body = String(req.body?.body ?? '').trim();
+    if (!body || body.length > 1000) {
+      res.status(400).json({ error: 'Message must be between 1 and 1000 characters.' });
+      return;
+    }
+
+    const [inserted] = await db
+      .insert(roomChatMessages)
+      .values({
+        roomId: room.id,
+        memberId: member.id,
+        senderName: member.displayName,
+        senderInitials: member.initials,
+        messageType: 'text',
+        body,
+      })
+      .returning();
+
+    const message = serializeChatMessage(room.code, inserted);
+    broadcastToRoom(room.code, 'chat:message', message);
+    res.status(201).json({ message });
+  } catch (error) {
+    console.error('Send chat message error:', error);
+    res.status(500).json({ error: 'Failed to send message.' });
+  }
+});
+
+// POST /api/rooms/:code/chat/audio - Upload & broadcast a voice message scoped strictly to this room
+router.post(
+  '/:code/chat/audio',
+  requireRoomMember,
+  audioUploadParser,
+  async (req: RoomMemberRequest, res) => {
+    try {
+      const { room, member } = req.roomContext!;
+      if (room.status === 'closed') {
+        res.status(403).json({ error: 'Chat is permanently unavailable because this room is closed.' });
+        return;
+      }
+
+      const rawContentType = String(req.headers['content-type'] ?? '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      const format = ALLOWED_AUDIO_MIME_EXT[rawContentType];
+      if (!format) {
+        res.status(400).json({ error: 'Unsupported audio format.' });
+        return;
+      }
+
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'Recorded audio clip is empty.' });
+        return;
+      }
+
+      if (req.body.length > 5 * 1024 * 1024) {
+        res.status(413).json({ error: 'Voice message exceeds 5 MB limit.' });
+        return;
+      }
+
+      const rawDuration = Number(req.headers['x-audio-duration']);
+      const audioDurationSec =
+        Number.isFinite(rawDuration) && rawDuration >= 0
+          ? Math.min(300, Math.max(1, Math.round(rawDuration)))
+          : null;
+
+      const filename = `${crypto.randomUUID()}.${format.ext}`;
+      const roomDir = resolveRoomAudioDir(room.id);
+      const filePath = resolveRoomAudioFile(room.id, filename);
+
+      await fs.mkdir(roomDir, { recursive: true });
+      await fs.writeFile(filePath, req.body);
+
+      // Double check room wasn't closed concurrently during upload
+      const [freshRoom] = await db
+        .select({ status: rooms.status })
+        .from(rooms)
+        .where(eq(rooms.id, room.id))
+        .limit(1);
+
+      if (!freshRoom || freshRoom.status === 'closed') {
+        await fs.rm(filePath, { force: true }).catch(() => {});
+        res.status(403).json({ error: 'This room has been permanently closed.' });
+        return;
+      }
+
+      const [inserted] = await db
+        .insert(roomChatMessages)
+        .values({
+          roomId: room.id,
+          memberId: member.id,
+          senderName: member.displayName,
+          senderInitials: member.initials,
+          messageType: 'audio',
+          body: null,
+          audioFilename: filename,
+          audioMimeType: format.mime,
+          audioDurationSec,
+          audioSizeBytes: req.body.length,
+        })
+        .returning();
+
+      const message = serializeChatMessage(room.code, inserted);
+      broadcastToRoom(room.code, 'chat:message', message);
+      res.status(201).json({ message });
+    } catch (error) {
+      console.error('Upload audio message error:', error);
+      res.status(500).json({ error: 'Failed to send voice message.' });
+    }
+  },
+);
+
+// GET /api/rooms/:code/chat/audio/:messageId - Stream audio strictly to authenticated active members of this room
+router.get('/:code/chat/audio/:messageId', requireRoomMember, async (req: RoomMemberRequest, res) => {
+  try {
+    const { room } = req.roomContext!;
+    if (room.status === 'closed') {
+      res.status(403).json({ error: 'Chat audio has been permanently deleted because this room is closed.' });
+      return;
+    }
+
+    const messageId = Number(req.params.messageId);
+    if (!Number.isInteger(messageId) || messageId <= 0) {
+      res.status(400).json({ error: 'Invalid audio message ID.' });
+      return;
+    }
+
+    const [msg] = await db
+      .select()
+      .from(roomChatMessages)
+      .where(
+        and(
+          eq(roomChatMessages.id, messageId),
+          eq(roomChatMessages.roomId, room.id),
+          eq(roomChatMessages.messageType, 'audio'),
+        ),
+      )
+      .limit(1);
+
+    if (!msg || !msg.audioFilename) {
+      res.status(404).json({ error: 'Voice message not found.' });
+      return;
+    }
+
+    const filePath = resolveRoomAudioFile(room.id, msg.audioFilename);
+    try {
+      await fs.access(filePath);
+    } catch {
+      res.status(404).json({ error: 'Voice message file is unavailable.' });
+      return;
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', msg.audioMimeType || 'audio/webm');
+    res.sendFile(filePath);
+  } catch (error) {
+    console.error('Stream audio error:', error);
+    res.status(500).json({ error: 'Failed to play voice message.' });
   }
 });
 

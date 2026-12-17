@@ -2,6 +2,7 @@ import { ArrowLeft, ExternalLink, MapPin, ShieldCheck, Trophy, Users } from 'luc
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../lib/api.ts';
 import { statValue, type IplCoach, type IplPlayerSummary, type IplTeam } from '../types/ipl.ts';
+import { PlayerAvatar } from './PlayerAvatar.tsx';
 import { TeamCrest } from './TeamCrest.tsx';
 
 interface TeamsExplorerProps {
@@ -233,14 +234,17 @@ export function TeamsExplorer({
                     className="hover:bg-[#192A43]/60 transition-colors cursor-pointer"
                   >
                     <td className="py-3 pr-4">
-                      <div className="font-semibold text-[#F8FAFC] hover:text-[#20D9FF]">
-                        {p.name}
-                        {p.isCaptain && (
-                          <span className="ml-2 font-mono text-xs text-[#FFC928]">(C)</span>
-                        )}
-                        {p.isViceCaptain && (
-                          <span className="ml-2 font-mono text-xs text-[#20D9FF]">(VC)</span>
-                        )}
+                      <div className="flex items-center gap-2.5 font-semibold text-[#F8FAFC] hover:text-[#20D9FF]">
+                        <PlayerAvatar name={p.name} imageUrl={p.imageUrl} size="sm" />
+                        <span>
+                          {p.name}
+                          {p.isCaptain && (
+                            <span className="ml-2 font-mono text-xs text-[#FFC928]">(C)</span>
+                          )}
+                          {p.isViceCaptain && (
+                            <span className="ml-2 font-mono text-xs text-[#20D9FF]">(VC)</span>
+                          )}
+                        </span>
                       </div>
                     </td>
                     <td className="py-3 px-3 text-[#A3B3C9]">{p.role}</td>

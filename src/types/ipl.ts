@@ -43,6 +43,7 @@ export interface IplPlayerSummary {
   isCaptain?: boolean;
   isViceCaptain?: boolean;
   isWicketkeeper?: boolean;
+  imageUrl?: string | null;
   bio?: string | null;
   sourceUrl: string;
   verifiedAt: string;
@@ -71,6 +72,37 @@ export interface PlayerSeasonStat {
   bestBowling: string | null;
   fourWickets: number | null;
   fiveWickets: number | null;
+  catches?: number | null;
+  stumpings?: number | null;
+  runOuts?: number | null;
+  sourceUrl: string;
+  verifiedAt: string;
+}
+
+export interface PlayerCareerStat {
+  id: number;
+  playerId: number;
+  matches: number | null;
+  innings: number | null;
+  runs: number | null;
+  highestScore: string | null;
+  battingAvg: string | null;
+  strikeRate: string | null;
+  hundreds: number | null;
+  fifties: number | null;
+  fours: number | null;
+  sixes: number | null;
+  overs: string | null;
+  wickets: number | null;
+  economy: string | null;
+  bowlingAvg: string | null;
+  bowlingStrikeRate: string | null;
+  bestBowling: string | null;
+  fourWickets: number | null;
+  fiveWickets: number | null;
+  catches?: number | null;
+  stumpings?: number | null;
+  runOuts?: number | null;
   sourceUrl: string;
   verifiedAt: string;
 }
@@ -111,6 +143,8 @@ export interface RoomInfo {
   maxMembers: number;
   predictionLockAt: string;
   isPredictionLocked?: boolean;
+  closedAt?: string | null;
+  closedBy?: string | null;
   createdAt: string;
 }
 
@@ -155,6 +189,20 @@ export interface RoomActivityItem {
   actorName: string;
   actionType: string;
   summary: string;
+  createdAt: string;
+}
+
+export interface RoomChatMessage {
+  id: number;
+  roomId: number;
+  memberId: number | null;
+  senderName: string;
+  senderInitials: string;
+  messageType: 'text' | 'audio';
+  body: string | null;
+  audioDurationSec: number | null;
+  audioMimeType: string | null;
+  audioUrl: string | null;
   createdAt: string;
 }
 

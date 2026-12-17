@@ -86,6 +86,7 @@ export const players = pgTable(
     role: text('role').notNull(), // 'Batter' | 'Bowler' | 'All-Rounder' | 'Wicketkeeper'
     battingStyle: text('batting_style'),
     bowlingStyle: text('bowling_style'),
+    imageUrl: text('image_url'),
     bio: text('bio'),
     sourceUrl: text('source_url').notNull(),
     verifiedAt: text('verified_at').notNull(),
@@ -168,6 +169,9 @@ export const playerSeasonStats = pgTable(
     bestBowling: text('best_bowling'),
     fourWickets: integer('four_wickets'),
     fiveWickets: integer('five_wickets'),
+    catches: integer('catches'),
+    stumpings: integer('stumpings'),
+    runOuts: integer('run_outs'),
     sourceUrl: text('source_url').notNull(),
     verifiedAt: text('verified_at').notNull(),
   },
@@ -175,6 +179,42 @@ export const playerSeasonStats = pgTable(
     index('player_season_stats_player_idx').on(table.playerId, table.season),
     index('player_season_stats_season_idx').on(table.season),
   ]
+);
+
+// Cricbuzz-Verified All-Time IPL Career Totals (2008 - 2026; unknown values stay null)
+export const playerCareerStats = pgTable(
+  'player_career_stats',
+  {
+    id: serial('id').primaryKey(),
+    playerId: integer('player_id')
+      .notNull()
+      .unique()
+      .references(() => players.id, { onDelete: 'cascade' }),
+    matches: integer('matches'),
+    innings: integer('innings'),
+    runs: integer('runs'),
+    highestScore: text('highest_score'),
+    battingAvg: numeric('batting_avg', { precision: 6, scale: 2 }),
+    strikeRate: numeric('strike_rate', { precision: 6, scale: 2 }),
+    hundreds: integer('hundreds'),
+    fifties: integer('fifties'),
+    fours: integer('fours'),
+    sixes: integer('sixes'),
+    overs: numeric('overs', { precision: 6, scale: 1 }),
+    wickets: integer('wickets'),
+    economy: numeric('economy', { precision: 5, scale: 2 }),
+    bowlingAvg: numeric('bowling_avg', { precision: 6, scale: 2 }),
+    bowlingStrikeRate: numeric('bowling_strike_rate', { precision: 6, scale: 2 }),
+    bestBowling: text('best_bowling'),
+    fourWickets: integer('four_wickets'),
+    fiveWickets: integer('five_wickets'),
+    catches: integer('catches'),
+    stumpings: integer('stumpings'),
+    runOuts: integer('run_outs'),
+    sourceUrl: text('source_url').notNull(),
+    verifiedAt: text('verified_at').notNull(),
+  },
+  (table) => [uniqueIndex('player_career_stats_player_idx').on(table.playerId)]
 );
 
 // Last 5 IPL Match Performances
@@ -260,6 +300,8 @@ export const rooms = pgTable(
     status: text('status').notNull().default('active'), // 'active' | 'locked' | 'closed'
     maxMembers: integer('max_members').notNull().default(10),
     predictionLockAt: timestamp('prediction_lock_at').notNull(),
+    closedAt: timestamp('closed_at'),
+    closedBy: text('closed_by'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
@@ -354,6 +396,28 @@ export const roomActivities = pgTable(
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (table) => [index('room_activities_room_idx').on(table.roomId, table.createdAt)]
+);
+
+// Room-Scoped Chat Messages (Text & Audio Voice Notes — Purged Permanently on Room Close)
+export const roomChatMessages = pgTable(
+  'room_chat_messages',
+  {
+    id: serial('id').primaryKey(),
+    roomId: integer('room_id')
+      .notNull()
+      .references(() => rooms.id, { onDelete: 'cascade' }),
+    memberId: integer('member_id').references(() => roomMembers.id, { onDelete: 'set null' }),
+    senderName: text('sender_name').notNull(),
+    senderInitials: text('sender_initials').notNull(),
+    messageType: text('message_type').notNull().default('text'), // 'text' | 'audio'
+    body: text('body'),
+    audioFilename: text('audio_filename'),
+    audioMimeType: text('audio_mime_type'),
+    audioDurationSec: integer('audio_duration_sec'),
+    audioSizeBytes: integer('audio_size_bytes'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('room_chat_messages_room_created_idx').on(table.roomId, table.createdAt)]
 );
 
 // Platform Feedback Form Submissions

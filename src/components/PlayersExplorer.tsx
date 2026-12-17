@@ -5,10 +5,12 @@ import {
   statValue,
   type IplPlayerSummary,
   type IplTeam,
+  type PlayerCareerStat,
   type PlayerFranchiseHistory,
   type PlayerMatchStat,
   type PlayerSeasonStat,
 } from '../types/ipl.ts';
+import { PlayerAvatar } from './PlayerAvatar.tsx';
 import { TeamCrest } from './TeamCrest.tsx';
 
 interface PlayersExplorerProps {
@@ -31,6 +33,7 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
     player: IplPlayerSummary;
     squad2027: { auctionPrice: string | null; isCaptain: boolean; isViceCaptain: boolean } | null;
     currentTeam: IplTeam | null;
+    careerStats: PlayerCareerStat | null;
     seasonStats: PlayerSeasonStat[];
     recentMatches: PlayerMatchStat[];
     franchises: PlayerFranchiseHistory[];
@@ -71,6 +74,7 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
       player: IplPlayerSummary;
       squad2027: { auctionPrice: string | null; isCaptain: boolean; isViceCaptain: boolean } | null;
       currentTeam: IplTeam | null;
+      careerStats: PlayerCareerStat | null;
       seasonStats: PlayerSeasonStat[];
       recentMatches: PlayerMatchStat[];
       franchises: PlayerFranchiseHistory[];
@@ -115,10 +119,11 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
       );
     }
 
-    const { player, squad2027, currentTeam, seasonStats, recentMatches, franchises } = profile;
+    const { player, squad2027, currentTeam, careerStats, seasonStats, recentMatches, franchises } =
+      profile;
 
-    // Aggregate career batting & bowling totals from verified season rows
-    const careerTotals = seasonStats.reduce(
+    // Aggregate recorded season rows as fallback when a full Cricbuzz career entry is unavailable
+    const summedSeasons = seasonStats.reduce(
       (acc, s) => {
         if (s.matches !== null) acc.matches = (acc.matches ?? 0) + s.matches;
         if (s.innings !== null) acc.innings = (acc.innings ?? 0) + s.innings;
@@ -130,6 +135,9 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
         if (s.wickets !== null) acc.wickets = (acc.wickets ?? 0) + s.wickets;
         if (s.fourWickets !== null) acc.fourWickets = (acc.fourWickets ?? 0) + s.fourWickets;
         if (s.fiveWickets !== null) acc.fiveWickets = (acc.fiveWickets ?? 0) + s.fiveWickets;
+        if (s.catches != null) acc.catches = (acc.catches ?? 0) + s.catches;
+        if (s.stumpings != null) acc.stumpings = (acc.stumpings ?? 0) + s.stumpings;
+        if (s.runOuts != null) acc.runOuts = (acc.runOuts ?? 0) + s.runOuts;
         return acc;
       },
       {
@@ -143,22 +151,57 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
         wickets: null as number | null,
         fourWickets: null as number | null,
         fiveWickets: null as number | null,
+        catches: null as number | null,
+        stumpings: null as number | null,
+        runOuts: null as number | null,
       },
     );
 
-    const bestAvg = seasonStats.find((s) => s.battingAvg !== null)?.battingAvg ?? null;
-    const bestSr = seasonStats.find((s) => s.strikeRate !== null)?.strikeRate ?? null;
     const highScore =
-      seasonStats
+      careerStats?.highestScore ??
+      (seasonStats
         .map((s) => s.highestScore)
         .filter((v): v is string => v !== null)
         .sort((a, b) => {
           const numDiff = parseInt(b, 10) - parseInt(a, 10);
           if (numDiff !== 0) return numDiff;
           return (b.endsWith('*') ? 1 : 0) - (a.endsWith('*') ? 1 : 0);
-        })[0] ?? null;
-    const bestEcon = seasonStats.find((s) => s.economy !== null)?.economy ?? null;
-    const bestBowl = seasonStats.find((s) => s.bestBowling !== null)?.bestBowling ?? null;
+        })[0] ??
+        null);
+
+    const summaryMatches = careerStats?.matches ?? summedSeasons.matches;
+    const summaryInnings = careerStats?.innings ?? summedSeasons.innings;
+    const summaryRuns = careerStats?.runs ?? summedSeasons.runs;
+    const summaryAvg =
+      careerStats?.battingAvg ?? seasonStats.find((s) => s.battingAvg !== null)?.battingAvg ?? null;
+    const summarySr =
+      careerStats?.strikeRate ?? seasonStats.find((s) => s.strikeRate !== null)?.strikeRate ?? null;
+    const summaryHundreds = careerStats?.hundreds ?? summedSeasons.hundreds;
+    const summaryFifties = careerStats?.fifties ?? summedSeasons.fifties;
+    const summaryFours = careerStats ? careerStats.fours : summedSeasons.fours;
+    const summarySixes = careerStats ? careerStats.sixes : summedSeasons.sixes;
+    const boundaryDisplay =
+      summaryFours !== null || summarySixes !== null
+        ? `${summaryFours !== null ? summaryFours.toLocaleString() : 'N/A'} / ${summarySixes !== null ? summarySixes.toLocaleString() : 'N/A'}`
+        : null;
+
+    const summaryWickets = careerStats?.wickets ?? summedSeasons.wickets;
+    const bestBowl =
+      careerStats?.bestBowling ?? seasonStats.find((s) => s.bestBowling !== null)?.bestBowling ?? null;
+    const summaryEcon =
+      careerStats?.economy ?? seasonStats.find((s) => s.economy !== null)?.economy ?? null;
+    const summaryFourW = careerStats ? careerStats.fourWickets : summedSeasons.fourWickets;
+    const summaryFiveW = careerStats ? careerStats.fiveWickets : summedSeasons.fiveWickets;
+    const haulDisplay =
+      summaryFourW !== null || summaryFiveW !== null
+        ? `${summaryFourW ?? 0} / ${summaryFiveW ?? 0}`
+        : null;
+    const fieldingCatches = careerStats?.catches ?? summedSeasons.catches;
+    const fieldingStumpings = careerStats?.stumpings ?? summedSeasons.stumpings;
+    const fieldingDisplay =
+      fieldingCatches !== null || fieldingStumpings !== null
+        ? `${fieldingCatches ?? 0} / ${fieldingStumpings ?? 0}`
+        : null;
 
     return (
       <div className="space-y-6">
@@ -175,7 +218,9 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
         <section className="rounded-xl border border-[#23314F] bg-[#111D32] p-6">
           <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex items-start gap-4">
-              {currentTeam ? (
+              {player.imageUrl ? (
+                <PlayerAvatar name={player.name} imageUrl={player.imageUrl} size="lg" />
+              ) : currentTeam ? (
                 <TeamCrest
                   code={currentTeam.code}
                   primaryColor={currentTeam.primaryColor}
@@ -183,9 +228,7 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
                   size="lg"
                 />
               ) : (
-                <div className="flex h-14 w-14 items-center justify-center rounded-xl border border-[#23314F] bg-[#192A43] font-mono text-sm font-bold text-[#A3B3C9]">
-                  IPL
-                </div>
+                <PlayerAvatar name={player.name} size="lg" />
               )}
               <div>
                 <div className="flex flex-wrap items-center gap-2 text-xs text-[#A3B3C9]">
@@ -254,22 +297,24 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <section className="rounded-xl border border-[#23314F] bg-[#111D32] p-6">
             <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">
-              Recorded Batting Summary
+              {careerStats ? 'IPL Career Batting (2008–2026)' : 'Recorded Batting Summary'}
             </h2>
             <p className="mt-0.5 text-xs text-[#A3B3C9]">
-              Unknown or unrecorded metrics display Not available, never zero.
+              {careerStats
+                ? 'Cricbuzz-verified IPL career batting totals. Unverified fields display Not available.'
+                : 'Aggregated from verified season records. Unrecorded metrics display Not available.'}
             </p>
             <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
               {[
-                ['Matches', careerTotals.matches],
-                ['Innings', careerTotals.innings],
-                ['Runs', careerTotals.runs],
+                ['Matches', summaryMatches !== null ? summaryMatches.toLocaleString() : null],
+                ['Innings', summaryInnings !== null ? summaryInnings.toLocaleString() : null],
+                ['Runs', summaryRuns !== null ? summaryRuns.toLocaleString() : null],
                 ['Highest Score', highScore],
-                ['Latest Avg', bestAvg],
-                ['Latest SR', bestSr],
-                ['100s', careerTotals.hundreds],
-                ['50s', careerTotals.fifties],
-                ['4s / 6s', careerTotals.fours !== null ? `${careerTotals.fours} / ${careerTotals.sixes ?? 0}` : null],
+                [careerStats ? 'Career Avg' : 'Latest Avg', summaryAvg],
+                [careerStats ? 'Career SR' : 'Latest SR', summarySr],
+                ['100s', summaryHundreds],
+                ['50s', summaryFifties],
+                ['4s / 6s', boundaryDisplay],
               ].map(([label, value]) => (
                 <div key={String(label)} className="rounded-lg border border-[#23314F] bg-[#080F1D] p-3">
                   <dt className="text-xs text-[#A3B3C9]">{label}</dt>
@@ -283,19 +328,21 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
 
           <section className="rounded-xl border border-[#23314F] bg-[#111D32] p-6">
             <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">
-              Recorded Bowling Summary
+              {careerStats ? 'IPL Career Bowling (2008–2026)' : 'Recorded Bowling Summary'}
             </h2>
             <p className="mt-0.5 text-xs text-[#A3B3C9]">
-              Verified historical Cricsheet IPL bowling figures.
+              {careerStats
+                ? 'Cricbuzz-verified IPL career bowling & fielding totals.'
+                : 'Verified historical IPL bowling figures.'}
             </p>
             <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
               {[
-                ['Matches', careerTotals.matches],
-                ['Wickets', careerTotals.wickets],
+                ['Matches', summaryMatches !== null ? summaryMatches.toLocaleString() : null],
+                ['Wickets', summaryWickets !== null ? summaryWickets.toLocaleString() : null],
                 ['Best Figures', bestBowl],
-                ['Latest Economy', bestEcon],
-                ['4-Wicket Hauls', careerTotals.fourWickets],
-                ['5-Wicket Hauls', careerTotals.fiveWickets],
+                [careerStats ? 'Career Econ' : 'Latest Economy', summaryEcon],
+                ['4W / 5W Hauls', haulDisplay],
+                ['Catches / Stumpings', fieldingDisplay],
               ].map(([label, value]) => (
                 <div key={String(label)} className="rounded-lg border border-[#23314F] bg-[#080F1D] p-3">
                   <dt className="text-xs text-[#A3B3C9]">{label}</dt>
@@ -308,7 +355,7 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
           </section>
         </div>
 
-        {/* Season-wise Performance */}
+        {/* Season-wise Performance (Batting, Bowling & Fielding) */}
         <section className="rounded-xl border border-[#23314F] bg-[#111D32] p-6">
           <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">
             Season-Wise IPL Performance
@@ -329,8 +376,13 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
                     <th className="py-2 px-3 text-right">HS</th>
                     <th className="py-2 px-3 text-right">Avg</th>
                     <th className="py-2 px-3 text-right">SR</th>
+                    <th className="py-2 px-3 text-right">4s</th>
+                    <th className="py-2 px-3 text-right">6s</th>
                     <th className="py-2 px-3 text-right">Wkts</th>
-                    <th className="py-2 pl-3 text-right">Econ</th>
+                    <th className="py-2 px-3 text-right">Econ</th>
+                    <th className="py-2 px-3 text-right">Ct</th>
+                    <th className="py-2 px-3 text-right">St</th>
+                    <th className="py-2 pl-3 text-right">RO</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#23314F]/60 font-mono text-xs tabular-nums">
@@ -343,8 +395,13 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
                       <td className="py-2.5 px-3 text-right text-[#A3B3C9]">{statValue(s.highestScore)}</td>
                       <td className="py-2.5 px-3 text-right text-[#A3B3C9]">{statValue(s.battingAvg)}</td>
                       <td className="py-2.5 px-3 text-right text-[#A3B3C9]">{statValue(s.strikeRate)}</td>
+                      <td className="py-2.5 px-3 text-right text-[#A3B3C9]">{statValue(s.fours)}</td>
+                      <td className="py-2.5 px-3 text-right text-[#A3B3C9]">{statValue(s.sixes)}</td>
                       <td className="py-2.5 px-3 text-right text-[#F8FAFC]">{statValue(s.wickets)}</td>
-                      <td className="py-2.5 pl-3 text-right text-[#A3B3C9]">{statValue(s.economy)}</td>
+                      <td className="py-2.5 px-3 text-right text-[#A3B3C9]">{statValue(s.economy)}</td>
+                      <td className="py-2.5 px-3 text-right text-[#A3B3C9]">{statValue(s.catches)}</td>
+                      <td className="py-2.5 px-3 text-right text-[#A3B3C9]">{statValue(s.stumpings)}</td>
+                      <td className="py-2.5 pl-3 text-right text-[#A3B3C9]">{statValue(s.runOuts)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -499,7 +556,10 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
                     className="hover:bg-[#192A43]/60 transition-colors cursor-pointer"
                   >
                     <td className="py-3 px-4 font-semibold text-[#F8FAFC] hover:text-[#20D9FF]">
-                      {p.name}
+                      <div className="flex items-center gap-2.5">
+                        <PlayerAvatar name={p.name} imageUrl={p.imageUrl} size="sm" />
+                        <span>{p.name}</span>
+                      </div>
                     </td>
                     <td className="py-3 px-3 font-mono text-xs text-[#20D9FF]">
                       {p.teamCode || 'Historical'}
@@ -526,8 +586,11 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
                 className="rounded-xl border border-[#23314F] bg-[#111D32] p-4 text-left hover:border-[#20D9FF] cursor-pointer"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[#F8FAFC]">{p.name}</span>
-                  <span className="font-mono text-xs text-[#20D9FF]">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <PlayerAvatar name={p.name} imageUrl={p.imageUrl} size="sm" />
+                    <span className="font-semibold text-[#F8FAFC] truncate">{p.name}</span>
+                  </div>
+                  <span className="font-mono text-xs text-[#20D9FF] shrink-0">
                     {p.teamCode || 'Historical'}
                   </span>
                 </div>

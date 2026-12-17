@@ -75,6 +75,8 @@ interface AdminRoomRow {
   memberCount: number;
   xiCount: number;
   predictionCount: number;
+  closedAt?: string | null;
+  closedBy?: string | null;
   createdAt: string;
 }
 
@@ -123,6 +125,7 @@ export function AdminDashboard({ onNavigateHome }: { onNavigateHome: () => void 
     members: { id: number; displayName: string; role: string; isOnline: boolean }[];
     activities: { id: number; summary: string; createdAt: string }[];
   } | null>(null);
+  const [confirmCloseCode, setConfirmCloseCode] = useState<string | null>(null);
 
   const [corrections, setCorrections] = useState<AdminCorrectionRow[]>([]);
   const [newCorr, setNewCorr] = useState({
@@ -241,10 +244,10 @@ export function AdminDashboard({ onNavigateHome }: { onNavigateHome: () => void 
             {authError ? <ShieldAlert className="w-6 h-6 text-[#EF4444]" /> : <Lock className="w-6 h-6" />}
           </div>
           <h1 className="mt-4 font-display text-2xl font-bold text-[#F8FAFC]">
-            Private Admin Console
+            WICKETVERSE Admin Console
           </h1>
           <p className="mt-2 text-sm text-[#A3B3C9]">
-            Restricted to authorized IPL Dugout 2027 administrators. Room hosts and visitors cannot access platform analytics.
+            Restricted to authorized WICKETVERSE administrators. Sign in using your authorized Google account (no separate app password is needed).
           </p>
 
           {authError && (
@@ -293,6 +296,7 @@ export function AdminDashboard({ onNavigateHome }: { onNavigateHome: () => void 
 
   const closeRoom = async (code: string) => {
     await authFetch(`/api/admin/rooms/${code}/close`, { method: 'PATCH' });
+    setConfirmCloseCode(null);
     await loadRooms();
     if (inspectedRoom?.room.code === code) {
       await inspectRoom(code);
@@ -346,7 +350,7 @@ export function AdminDashboard({ onNavigateHome }: { onNavigateHome: () => void 
             <ShieldCheck className="w-5 h-5 text-[#22C55E]" />
             <div>
               <h1 className="font-display text-lg font-bold text-[#F8FAFC]">
-                IPL Dugout 2027 — Private Admin Console
+                WICKETVERSE — Private Admin Console
               </h1>
               <div className="text-xs text-[#A3B3C9]">
                 Authorized: {authorizedEmail} · Privacy-safe analytics (no raw IPs stored)
@@ -645,7 +649,13 @@ export function AdminDashboard({ onNavigateHome }: { onNavigateHome: () => void 
                     <tr key={r.id}>
                       <td className="py-3 px-4 font-mono font-bold text-[#20D9FF]">{r.code}</td>
                       <td className="py-3 px-3 font-medium text-[#F8FAFC]">{r.name}</td>
-                      <td className="py-3 px-3 capitalize text-[#A3B3C9]">{r.status}</td>
+                      <td className="py-3 px-3 capitalize text-[#A3B3C9]">
+                        {r.status === 'closed' ? (
+                          <span className="text-[#EF4444] font-semibold">Permanently Closed</span>
+                        ) : (
+                          r.status
+                        )}
+                      </td>
                       <td className="py-3 px-3 text-right font-mono tabular-nums">
                         {r.memberCount} / {r.maxMembers}
                       </td>
@@ -661,15 +671,33 @@ export function AdminDashboard({ onNavigateHome }: { onNavigateHome: () => void 
                         >
                           <Eye className="w-3 h-3" /> Inspect
                         </button>
-                        {r.status !== 'closed' && (
-                          <button
-                            type="button"
-                            onClick={() => closeRoom(r.code)}
-                            className="rounded border border-[#EF4444]/40 bg-[#EF4444]/10 px-2.5 py-1 text-xs text-[#EF4444] cursor-pointer"
-                          >
-                            Close
-                          </button>
-                        )}
+                        {r.status !== 'closed' &&
+                          (confirmCloseCode === r.code ? (
+                            <span className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => closeRoom(r.code)}
+                                className="rounded bg-[#EF4444] px-2 py-1 text-xs font-semibold text-[#F8FAFC] cursor-pointer"
+                              >
+                                Confirm Purge &amp; Close
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmCloseCode(null)}
+                                className="rounded border border-[#23314F] px-2 py-1 text-xs text-[#A3B3C9] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmCloseCode(r.code)}
+                              className="rounded border border-[#EF4444]/40 bg-[#EF4444]/10 px-2.5 py-1 text-xs text-[#EF4444] cursor-pointer"
+                            >
+                              Close Permanently
+                            </button>
+                          ))}
                       </td>
                     </tr>
                   ))}

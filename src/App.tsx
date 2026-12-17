@@ -10,30 +10,60 @@ import { RoomWorkspace } from './components/RoomWorkspace.tsx';
 import { SiteHeader } from './components/SiteHeader.tsx';
 import { StatsExplorer } from './components/StatsExplorer.tsx';
 import { TeamsExplorer } from './components/TeamsExplorer.tsx';
-import { apiRequest, trackAnalyticsEvent } from './lib/api.ts';
+import { apiRequest, normalizeRoomCodeInput, trackAnalyticsEvent } from './lib/api.ts';
 import type { RoomInfo, RoomMemberInfo } from './types/ipl.ts';
 
+function normalizePathname(raw: string): string {
+  const pathOnly = raw.split('?')[0].split('#')[0] || '/';
+  if (pathOnly.length > 1 && pathOnly.endsWith('/')) {
+    return pathOnly.slice(0, -1);
+  }
+  return pathOnly;
+}
+
+function getInitialRoute(): string {
+  const pathname = normalizePathname(window.location.pathname || '/');
+  const params = new URLSearchParams(window.location.search);
+  const queryCode = normalizeRoomCodeInput(
+    params.get('join') ?? params.get('room') ?? params.get('code') ?? '',
+  );
+  if (pathname === '/' && queryCode) {
+    return `/join/${queryCode}`;
+  }
+  return pathname;
+}
+
 export default function App() {
-  const [path, setPath] = useState(() => window.location.pathname || '/');
+  const [path, setPath] = useState(getInitialRoute);
   const [activeRoom, setActiveRoom] = useState<RoomInfo | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
   const [joinPrefillCode, setJoinPrefillCode] = useState('');
 
   const navigate = useCallback((nextPath: string) => {
-    if (nextPath !== window.location.pathname) {
-      window.history.pushState({}, '', nextPath);
+    const normalized = normalizePathname(nextPath);
+    if (normalized !== normalizePathname(window.location.pathname)) {
+      window.history.pushState({}, '', normalized);
     }
-    setPath(nextPath);
+    setPath(normalized);
     window.scrollTo({ top: 0 });
   }, []);
 
   // Listen to browser back/forward
   useEffect(() => {
-    const onPop = () => setPath(window.location.pathname || '/');
+    const onPop = () => setPath(getInitialRoute());
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
+
+  // Redirect bare /join to homepage with Join modal open
+  useEffect(() => {
+    if (path === '/join' || path === '/invite') {
+      setJoinPrefillCode('');
+      setJoinOpen(true);
+      navigate('/');
+    }
+  }, [path, navigate]);
 
   // Restore active room membership from HttpOnly session cookie across page refreshes
   useEffect(() => {
@@ -50,7 +80,10 @@ export default function App() {
     trackAnalyticsEvent({
       eventType: 'page_view',
       path,
-      roomCode: path.startsWith('/room/') ? path.split('/')[2] : undefined,
+      roomCode:
+        path.startsWith('/room/') || path.startsWith('/rooms/')
+          ? normalizeRoomCodeInput(path.split('/')[2] ?? '')
+          : undefined,
     });
   }, [path]);
 
@@ -64,14 +97,16 @@ export default function App() {
     return <AdminDashboard onNavigateHome={() => navigate('/')} />;
   }
 
-  // Room Workspace (/room/:code)
-  if (path.startsWith('/room/')) {
-    const code = (path.split('/')[2] ?? '').toUpperCase();
+  // Room Workspace (/room/:code or /rooms/:code)
+  const roomMatch = path.match(/^\/rooms?\/([A-Za-z0-9-]+)$/);
+  if (roomMatch) {
+    const code = normalizeRoomCodeInput(roomMatch[1]);
     return (
       <>
         <RoomWorkspace
           roomCode={code}
           onNavigateHome={() => navigate('/')}
+          onOpenCreateRoom={() => setCreateOpen(true)}
           onRequireJoin={(c) => {
             setJoinPrefillCode(c);
             navigate(`/join/${c}`);
@@ -95,20 +130,23 @@ export default function App() {
   // Public Pages Shell
   const teamMatch = path.match(/^\/teams\/([A-Za-z0-9]+)$/);
   const playerMatch = path.match(/^\/players\/([A-Za-z0-9-]+)$/);
-  const joinMatch = path.match(/^\/join\/([A-Za-z0-9]+)$/);
+  const joinMatch = path.match(/^\/(?:join|invite)\/([A-Za-z0-9-]+)$/);
+
+  const activeLiveRoomCode =
+    activeRoom && activeRoom.status !== 'closed' ? activeRoom.code : null;
 
   return (
     <div className="min-h-screen bg-[#080F1D] text-[#F8FAFC]">
       <SiteHeader
         currentPath={path}
-        activeRoomCode={activeRoom?.code}
+        activeRoomCode={activeLiveRoomCode}
         onNavigate={navigate}
         onOpenCreateRoom={() => setCreateOpen(true)}
       />
 
       {path === '/' ? (
         <HomePage
-          activeRoomCode={activeRoom?.code}
+          activeRoomCode={activeLiveRoomCode}
           onOpenCreateRoom={() => setCreateOpen(true)}
           onOpenJoinRoom={() => {
             setJoinPrefillCode('');
@@ -139,21 +177,21 @@ export default function App() {
 
           {path === '/xi-builder' && (
             <PlayingXiBuilder
-              roomCode={activeRoom?.code}
+              roomCode={activeLiveRoomCode}
               onPromptCreateRoom={() => setCreateOpen(true)}
             />
           )}
 
           {path === '/feedback' && (
             <FeedbackPage
-              activeRoomCode={activeRoom?.code}
+              activeRoomCode={activeLiveRoomCode}
               onNavigateHome={() => navigate('/')}
             />
           )}
 
           {joinMatch && (
             <JoinInvitePage
-              roomCode={joinMatch[1].toUpperCase()}
+              roomCode={normalizeRoomCodeInput(joinMatch[1])}
               onRoomEntered={handleRoomEntered}
               onNavigateHome={() => navigate('/')}
             />

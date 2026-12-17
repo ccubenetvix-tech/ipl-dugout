@@ -16,15 +16,21 @@ import {
   teams,
 } from '../db/schema.ts';
 import { ensureIplSeeded } from '../db/seed-ipl.ts';
+import { permanentlyCloseRoom } from '../lib/room-cleanup.ts';
 import { type AuthRequest, requireAdmin } from '../middleware/auth.ts';
 
 let getPeakConcurrentUsersFn: () => { current: number; peak: number } = () => ({
   current: 0,
   peak: 0,
 });
+let adminCloseRoomSocketsFn: (roomCode: string) => void = () => {};
 
 export function registerAdminRealtimeMetrics(fn: () => { current: number; peak: number }) {
   getPeakConcurrentUsersFn = fn;
+}
+
+export function registerAdminRoomCloseHook(fn: (roomCode: string) => void) {
+  adminCloseRoomSocketsFn = fn;
 }
 
 const router = Router();
@@ -238,6 +244,8 @@ router.get('/rooms', async (req, res) => {
         description: rooms.description,
         status: rooms.status,
         maxMembers: rooms.maxMembers,
+        closedAt: rooms.closedAt,
+        closedBy: rooms.closedBy,
         createdAt: rooms.createdAt,
         memberCount: sql<number>`(select count(*)::int from room_members rm where rm.room_id = rooms.id and rm.is_active = true)`,
         xiCount: sql<number>`(select count(*)::int from playing_xis px where px.room_id = rooms.id)`,
@@ -292,29 +300,26 @@ router.get('/rooms/:code', async (req, res) => {
   }
 });
 
-// PATCH /api/admin/rooms/:code/close - Close room administratively
+// PATCH /api/admin/rooms/:code/close - Permanently close room administratively & purge chat/audio
 router.patch('/rooms/:code/close', async (req: AuthRequest, res) => {
   try {
     const code = req.params.code.toUpperCase().trim();
-    const [updated] = await db
-      .update(rooms)
-      .set({ status: 'closed', updatedAt: new Date() })
-      .where(eq(rooms.code, code))
-      .returning();
+    const adminLabel = req.user?.email ? `Admin (${req.user.email})` : 'Platform Admin';
+    const result = await permanentlyCloseRoom({
+      roomCode: code,
+      closedByLabel: adminLabel,
+      actorName: 'Platform Admin',
+      actionType: 'admin_closed',
+      summary: `Room permanently closed by administrator (${req.user?.email ?? 'admin'})`,
+    });
 
-    if (!updated) {
+    if (result.notFound) {
       res.status(404).json({ error: 'Room not found.' });
       return;
     }
 
-    await db.insert(roomActivities).values({
-      roomId: updated.id,
-      actorName: 'Platform Admin',
-      actionType: 'admin_closed',
-      summary: `Room closed by administrator (${req.user?.email ?? 'admin'})`,
-    });
-
-    res.json({ room: updated });
+    adminCloseRoomSocketsFn(result.room.code);
+    res.json({ room: result.room, permanentlyClosed: true });
   } catch (error) {
     console.error('Admin close room error:', error);
     res.status(500).json({ error: 'Failed to close room.' });

@@ -16,6 +16,7 @@ import { TeamCrest } from './TeamCrest.tsx';
 
 interface PlayingXiBuilderProps {
   roomCode?: string | null;
+  isRoomClosed?: boolean;
   myXis?: SavedPlayingXi[];
   sharedXis?: SavedPlayingXi[];
   onRefreshWorkspace?: () => Promise<void> | void;
@@ -24,6 +25,7 @@ interface PlayingXiBuilderProps {
 
 export function PlayingXiBuilder({
   roomCode,
+  isRoomClosed = false,
   myXis = [],
   sharedXis = [],
   onRefreshWorkspace,
@@ -186,6 +188,7 @@ export function PlayingXiBuilder({
   };
 
   const handleSaveXi = async (shareAfterSave = false) => {
+    if (isRoomClosed) return;
     if (!roomCode) {
       onPromptCreateRoom?.();
       return;
@@ -245,7 +248,7 @@ export function PlayingXiBuilder({
   };
 
   const handleToggleShare = async (xi: SavedPlayingXi) => {
-    if (!roomCode) return;
+    if (!roomCode || isRoomClosed) return;
     try {
       await apiRequest(`/api/rooms/${roomCode}/xis/${xi.id}/share`, {
         method: 'PATCH',
@@ -258,7 +261,7 @@ export function PlayingXiBuilder({
   };
 
   const handleDeleteXi = async (xiId: number) => {
-    if (!roomCode) return;
+    if (!roomCode || isRoomClosed) return;
     try {
       await apiRequest(`/api/rooms/${roomCode}/xis/${xiId}`, { method: 'DELETE' });
       if (editingXiId === xiId) {
@@ -646,7 +649,11 @@ export function PlayingXiBuilder({
 
             {/* Action Buttons */}
             <div className="flex flex-wrap items-center gap-3">
-              {roomCode ? (
+              {roomCode && isRoomClosed ? (
+                <div className="rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 px-4 py-2.5 text-xs text-[#EF4444]">
+                  This room is permanently closed (read-only). Saved XIs cannot be added or modified.
+                </div>
+              ) : roomCode ? (
                 <>
                   <button
                     type="button"
@@ -717,31 +724,33 @@ export function PlayingXiBuilder({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleShare(xi)}
-                          className="rounded-lg border border-[#23314F] bg-[#111D32] px-3 py-1.5 text-xs font-medium text-[#F8FAFC] hover:border-[#20D9FF] cursor-pointer"
-                        >
-                          {xi.isShared ? 'Make Private' : 'Share'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => loadSavedXiForEdit(xi)}
-                          className="rounded-lg border border-[#23314F] bg-[#111D32] p-1.5 text-[#A3B3C9] hover:text-[#F8FAFC] cursor-pointer"
-                          aria-label={`Edit ${xi.name}`}
-                        >
-                          <Edit3 className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteXi(xi.id)}
-                          className="rounded-lg border border-[#23314F] bg-[#111D32] p-1.5 text-[#A3B3C9] hover:text-[#EF4444] cursor-pointer"
-                          aria-label={`Delete ${xi.name}`}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
+                      {!isRoomClosed && (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleShare(xi)}
+                            className="rounded-lg border border-[#23314F] bg-[#111D32] px-3 py-1.5 text-xs font-medium text-[#F8FAFC] hover:border-[#20D9FF] cursor-pointer"
+                          >
+                            {xi.isShared ? 'Make Private' : 'Share'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => loadSavedXiForEdit(xi)}
+                            className="rounded-lg border border-[#23314F] bg-[#111D32] p-1.5 text-[#A3B3C9] hover:text-[#F8FAFC] cursor-pointer"
+                            aria-label={`Edit ${xi.name}`}
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteXi(xi.id)}
+                            className="rounded-lg border border-[#23314F] bg-[#111D32] p-1.5 text-[#A3B3C9] hover:text-[#EF4444] cursor-pointer"
+                            aria-label={`Delete ${xi.name}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

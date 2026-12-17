@@ -32,16 +32,18 @@ export function SiteHeader({
   return (
     <header className="sticky top-0 z-40 border-b border-[#23314F] bg-[#080F1D]/92 backdrop-blur-md">
       <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-8 px-4 py-3.5 sm:px-6 lg:px-8">
-        {/* Zone 1: Brand Wordmark (single text element) */}
+        {/* Zone 1: Brand Wordmark */}
         <a
           href="/"
           onClick={(e) => {
             e.preventDefault();
             handleNav('/');
           }}
-          className="font-display text-lg font-bold tracking-tight text-[#F8FAFC] whitespace-nowrap shrink-0 hover:text-[#20D9FF] transition-colors"
+          className="flex items-baseline gap-2 whitespace-nowrap shrink-0 group"
         >
-          IPL Dugout 2027
+          <span className="font-display text-lg font-bold tracking-tight text-[#F8FAFC] group-hover:text-[#20D9FF] transition-colors">
+            WICKETVERSE
+          </span>
         </a>
 
         {/* Zone 2: Concise single-line navigation links */}

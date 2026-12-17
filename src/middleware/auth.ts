@@ -192,7 +192,9 @@ export const requireRoomMember = async (
     }
 
     if (room.status === 'closed' && req.method !== 'GET') {
-      res.status(403).json({ error: 'This room has been closed by the host or administrator.' });
+      res.status(403).json({
+        error: 'This room is permanently closed and cannot be modified. Create a new room to play again.',
+      });
       return;
     }
 

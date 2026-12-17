@@ -1,0 +1,6 @@
+{
+  "name": "IPL Dugout 2027",
+  "description": "Your Room. Your XI. Your Predictions. A room-based collaborative IPL strategy, player analytics, Playing XI builder, and tournament prediction platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

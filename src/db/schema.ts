@@ -1,0 +1,398 @@
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  numeric,
+  pgTable,
+  serial,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
+
+// Authenticated Users (Firebase Auth)
+export const users = pgTable('users', {
+  id: serial('id').primaryKey(),
+  uid: text('uid').notNull().unique(),
+  email: text('email').notNull(),
+  displayName: text('display_name'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// Explicit Admin Role Table (Server-verified RBAC)
+export const adminRoles = pgTable(
+  'admin_roles',
+  {
+    id: serial('id').primaryKey(),
+    email: text('email').notNull().unique(),
+    uid: text('uid'),
+    role: text('role').notNull().default('admin'), // 'super_admin' | 'admin'
+    grantedBy: text('granted_by'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('admin_roles_uid_idx').on(table.uid)]
+);
+
+// Centralized IPL Franchises
+export const teams = pgTable(
+  'teams',
+  {
+    id: serial('id').primaryKey(),
+    code: text('code').notNull().unique(), // CSK, MI, RCB, KKR, DC, PBKS, RR, SRH, GT, LSG
+    name: text('name').notNull(),
+    shortName: text('short_name').notNull(),
+    primaryColor: text('primary_color').notNull(),
+    secondaryColor: text('secondary_color').notNull(),
+    homeGround: text('home_ground').notNull(),
+    captain: text('captain'),
+    viceCaptain: text('vice_captain'),
+    headCoach: text('head_coach'),
+    titlesCount: integer('titles_count').notNull().default(0),
+    titleYears: text('title_years'),
+    foundedYear: integer('founded_year').notNull().default(2008),
+    sourceUrl: text('source_url').notNull(),
+    verifiedAt: text('verified_at').notNull(),
+  },
+  (table) => [uniqueIndex('teams_code_idx').on(table.code)]
+);
+
+// Franchise Coaching & Support Staff
+export const coaches = pgTable(
+  'coaches',
+  {
+    id: serial('id').primaryKey(),
+    teamCode: text('team_code')
+      .notNull()
+      .references(() => teams.code, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    role: text('role').notNull(),
+    nationality: text('nationality'),
+    sourceUrl: text('source_url').notNull(),
+    verifiedAt: text('verified_at').notNull(),
+  },
+  (table) => [index('coaches_team_code_idx').on(table.teamCode)]
+);
+
+// Centralized IPL Players
+export const players = pgTable(
+  'players',
+  {
+    id: serial('id').primaryKey(),
+    slug: text('slug').notNull().unique(),
+    name: text('name').notNull(),
+    country: text('country').notNull(),
+    isOverseas: boolean('is_overseas').notNull().default(false),
+    role: text('role').notNull(), // 'Batter' | 'Bowler' | 'All-Rounder' | 'Wicketkeeper'
+    battingStyle: text('batting_style'),
+    bowlingStyle: text('bowling_style'),
+    bio: text('bio'),
+    sourceUrl: text('source_url').notNull(),
+    verifiedAt: text('verified_at').notNull(),
+  },
+  (table) => [
+    index('players_name_idx').on(table.name),
+    index('players_role_idx').on(table.role),
+  ]
+);
+
+// 2027 Team Squads
+export const teamSquads = pgTable(
+  'team_squads',
+  {
+    id: serial('id').primaryKey(),
+    teamCode: text('team_code')
+      .notNull()
+      .references(() => teams.code, { onDelete: 'cascade' }),
+    playerId: integer('player_id')
+      .notNull()
+      .references(() => players.id, { onDelete: 'cascade' }),
+    season: integer('season').notNull().default(2027),
+    auctionPrice: text('auction_price'), // Nullable -> renders 'Not available' when unknown
+    squadRole: text('squad_role').notNull(),
+    isCaptain: boolean('is_captain').notNull().default(false),
+    isViceCaptain: boolean('is_vice_captain').notNull().default(false),
+    isWicketkeeper: boolean('is_wicketkeeper').notNull().default(false),
+    sourceUrl: text('source_url').notNull(),
+    verifiedAt: text('verified_at').notNull(),
+  },
+  (table) => [
+    index('team_squads_team_idx').on(table.teamCode, table.season),
+    uniqueIndex('team_squads_unique_idx').on(table.teamCode, table.playerId, table.season),
+  ]
+);
+
+// Historical Matches Reference
+export const matches = pgTable(
+  'matches',
+  {
+    id: serial('id').primaryKey(),
+    season: integer('season').notNull(),
+    matchDate: text('match_date').notNull(),
+    venue: text('venue').notNull(),
+    team1Code: text('team1_code').notNull(),
+    team2Code: text('team2_code').notNull(),
+    winnerCode: text('winner_code'),
+    margin: text('margin'),
+    sourceUrl: text('source_url').notNull(),
+    verifiedAt: text('verified_at').notNull(),
+  },
+  (table) => [index('matches_season_idx').on(table.season)]
+);
+
+// Player Season-by-Season Stats (2008 - 2027; unknown values stay null)
+export const playerSeasonStats = pgTable(
+  'player_season_stats',
+  {
+    id: serial('id').primaryKey(),
+    playerId: integer('player_id')
+      .notNull()
+      .references(() => players.id, { onDelete: 'cascade' }),
+    season: integer('season').notNull(),
+    teamCode: text('team_code').notNull(),
+    matches: integer('matches'),
+    innings: integer('innings'),
+    runs: integer('runs'),
+    highestScore: text('highest_score'),
+    battingAvg: numeric('batting_avg', { precision: 6, scale: 2 }),
+    strikeRate: numeric('strike_rate', { precision: 6, scale: 2 }),
+    hundreds: integer('hundreds'),
+    fifties: integer('fifties'),
+    fours: integer('fours'),
+    sixes: integer('sixes'),
+    overs: numeric('overs', { precision: 6, scale: 1 }),
+    wickets: integer('wickets'),
+    economy: numeric('economy', { precision: 5, scale: 2 }),
+    bowlingAvg: numeric('bowling_avg', { precision: 6, scale: 2 }),
+    bowlingStrikeRate: numeric('bowling_strike_rate', { precision: 6, scale: 2 }),
+    bestBowling: text('best_bowling'),
+    fourWickets: integer('four_wickets'),
+    fiveWickets: integer('five_wickets'),
+    sourceUrl: text('source_url').notNull(),
+    verifiedAt: text('verified_at').notNull(),
+  },
+  (table) => [
+    index('player_season_stats_player_idx').on(table.playerId, table.season),
+    index('player_season_stats_season_idx').on(table.season),
+  ]
+);
+
+// Last 5 IPL Match Performances
+export const playerMatchStats = pgTable(
+  'player_match_stats',
+  {
+    id: serial('id').primaryKey(),
+    playerId: integer('player_id')
+      .notNull()
+      .references(() => players.id, { onDelete: 'cascade' }),
+    matchDate: text('match_date').notNull(),
+    season: integer('season').notNull(),
+    opponentCode: text('opponent_code').notNull(),
+    venue: text('venue').notNull(),
+    runsScored: integer('runs_scored'),
+    ballsFaced: integer('balls_faced'),
+    fours: integer('fours'),
+    sixes: integer('sixes'),
+    oversBowled: numeric('overs_bowled', { precision: 4, scale: 1 }),
+    wicketsTaken: integer('wickets_taken'),
+    runsConceded: integer('runs_conceded'),
+    resultSummary: text('result_summary').notNull(),
+    sourceUrl: text('source_url').notNull(),
+    verifiedAt: text('verified_at').notNull(),
+  },
+  (table) => [index('player_match_stats_player_idx').on(table.playerId, table.matchDate)]
+);
+
+// Career Franchise History
+export const playerFranchises = pgTable(
+  'player_franchises',
+  {
+    id: serial('id').primaryKey(),
+    playerId: integer('player_id')
+      .notNull()
+      .references(() => players.id, { onDelete: 'cascade' }),
+    teamCode: text('team_code').notNull(),
+    fromYear: integer('from_year').notNull(),
+    toYear: integer('to_year'),
+  },
+  (table) => [index('player_franchises_player_idx').on(table.playerId)]
+);
+
+// Data Sources & Verification Registry
+export const dataSources = pgTable('data_sources', {
+  id: serial('id').primaryKey(),
+  name: text('name').notNull(),
+  category: text('category').notNull(),
+  url: text('url').notNull(),
+  licenseNote: text('license_note').notNull(),
+  verifiedAt: text('verified_at').notNull(),
+  status: text('status').notNull().default('verified'),
+});
+
+// Admin Data Correction & Pending Review Queue
+export const dataCorrections = pgTable(
+  'data_corrections',
+  {
+    id: serial('id').primaryKey(),
+    entityType: text('entity_type').notNull(), // 'team' | 'player' | 'squad' | 'stats'
+    entityKey: text('entity_key').notNull(),
+    fieldName: text('field_name').notNull(),
+    oldValue: text('old_value'),
+    newValue: text('new_value').notNull(),
+    sourceUrl: text('source_url').notNull(),
+    status: text('status').notNull().default('pending'), // 'pending' | 'approved' | 'rejected'
+    submittedBy: text('submitted_by').notNull(),
+    reviewedBy: text('reviewed_by'),
+    reviewedAt: timestamp('reviewed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('data_corrections_status_idx').on(table.status)]
+);
+
+// Private Strategy Rooms (Target: 1,000 rooms, max 10 active members each)
+export const rooms = pgTable(
+  'rooms',
+  {
+    id: serial('id').primaryKey(),
+    code: text('code').notNull().unique(), // 8-char uppercase excluding O,0,I,1
+    name: text('name').notNull(),
+    description: text('description').default(''),
+    status: text('status').notNull().default('active'), // 'active' | 'locked' | 'closed'
+    maxMembers: integer('max_members').notNull().default(10),
+    predictionLockAt: timestamp('prediction_lock_at').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('rooms_code_idx').on(table.code),
+    index('rooms_status_idx').on(table.status),
+  ]
+);
+
+// Room Memberships (Up to 10 active members per room)
+export const roomMembers = pgTable(
+  'room_members',
+  {
+    id: serial('id').primaryKey(),
+    roomId: integer('room_id')
+      .notNull()
+      .references(() => rooms.id, { onDelete: 'cascade' }),
+    displayName: text('display_name').notNull(),
+    initials: text('initials').notNull(),
+    sessionTokenHash: text('session_token_hash').notNull(),
+    role: text('role').notNull().default('member'), // 'host' | 'member'
+    isActive: boolean('is_active').notNull().default(true),
+    isOnline: boolean('is_online').notNull().default(false),
+    lastSeenAt: timestamp('last_seen_at').defaultNow().notNull(),
+    joinedAt: timestamp('joined_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('room_members_room_active_idx').on(table.roomId, table.isActive),
+    uniqueIndex('room_members_token_idx').on(table.sessionTokenHash),
+  ]
+);
+
+// Saved Playing XIs per Member per Room
+export const playingXis = pgTable(
+  'playing_xis',
+  {
+    id: serial('id').primaryKey(),
+    roomId: integer('room_id')
+      .notNull()
+      .references(() => rooms.id, { onDelete: 'cascade' }),
+    memberId: integer('member_id')
+      .notNull()
+      .references(() => roomMembers.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    teamCode: text('team_code')
+      .notNull()
+      .references(() => teams.code),
+    starterIds: jsonb('starter_ids').$type<number[]>().notNull(),
+    captainId: integer('captain_id').notNull(),
+    viceCaptainId: integer('vice_captain_id').notNull(),
+    impactPlayerId: integer('impact_player_id'),
+    isShared: boolean('is_shared').notNull().default(false),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('playing_xis_room_member_idx').on(table.roomId, table.memberId)]
+);
+
+// 12 Tournament Predictions per Member per Room
+export const predictions = pgTable(
+  'predictions',
+  {
+    id: serial('id').primaryKey(),
+    roomId: integer('room_id')
+      .notNull()
+      .references(() => rooms.id, { onDelete: 'cascade' }),
+    memberId: integer('member_id')
+      .notNull()
+      .references(() => roomMembers.id, { onDelete: 'cascade' }),
+    categoryKey: text('category_key').notNull(),
+    selectionValue: text('selection_value').notNull(),
+    selectionLabel: text('selection_label').notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('predictions_member_category_idx').on(table.roomId, table.memberId, table.categoryKey),
+  ]
+);
+
+// Room Activity Feed
+export const roomActivities = pgTable(
+  'room_activities',
+  {
+    id: serial('id').primaryKey(),
+    roomId: integer('room_id')
+      .notNull()
+      .references(() => rooms.id, { onDelete: 'cascade' }),
+    memberId: integer('member_id').references(() => roomMembers.id, { onDelete: 'set null' }),
+    actorName: text('actor_name').notNull(),
+    actionType: text('action_type').notNull(),
+    summary: text('summary').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('room_activities_room_idx').on(table.roomId, table.createdAt)]
+);
+
+// Platform Feedback Form Submissions
+export const feedback = pgTable(
+  'feedback',
+  {
+    id: serial('id').primaryKey(),
+    roomCode: text('room_code'),
+    experienceRating: integer('experience_rating').notNull(),
+    easeOfUseRating: integer('ease_of_use_rating').notNull(),
+    likedFeature: text('liked_feature').notNull(),
+    improveSuggestion: text('improve_suggestion').notNull(),
+    wouldUseAgain: text('would_use_again').notNull(), // 'Yes' | 'Maybe' | 'No'
+    additionalNotes: text('additional_notes').default(''),
+    status: text('status').notNull().default('new'), // 'new' | 'reviewed'
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('feedback_created_idx').on(table.createdAt)]
+);
+
+// Privacy-Respecting First-Party Analytics (Never stores raw IP addresses)
+export const analyticsEvents = pgTable(
+  'analytics_events',
+  {
+    id: serial('id').primaryKey(),
+    visitorId: text('visitor_id').notNull(),
+    eventType: text('event_type').notNull(), // 'page_view' | 'room_create' | 'room_join' | 'xi_save' | 'prediction_save' | 'feedback_submit'
+    path: text('path').notNull(),
+    utmSource: text('utm_source').notNull().default('direct'), // 'telegram' | 'whatsapp' | 'direct' | 'other'
+    deviceType: text('device_type').notNull().default('desktop'), // 'mobile' | 'desktop' | 'tablet'
+    browser: text('browser').notNull().default('Other'),
+    region: text('region').notNull().default('Unknown'),
+    roomCode: text('room_code'),
+    teamCode: text('team_code'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('analytics_created_idx').on(table.createdAt),
+    index('analytics_event_type_idx').on(table.eventType),
+    index('analytics_utm_idx').on(table.utmSource),
+  ]
+);

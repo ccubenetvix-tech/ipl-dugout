@@ -7,12 +7,14 @@ import { TeamCrest } from './TeamCrest.tsx';
 
 interface TeamsExplorerProps {
   selectedTeamCode?: string | null;
+  embedded?: boolean;
   onSelectTeam: (code: string | null) => void;
   onSelectPlayer: (slug: string) => void;
 }
 
 export function TeamsExplorer({
   selectedTeamCode,
+  embedded = false,
   onSelectTeam,
   onSelectPlayer,
 }: TeamsExplorerProps) {
@@ -162,19 +164,19 @@ export function TeamsExplorer({
             <div>
               <div className="text-xs text-[#A3B3C9]">Captain</div>
               <div className="mt-1 text-base font-semibold text-[#F8FAFC]">
-                {statValue(team.captain)}
+                {statValue(team.captain, 'To be announced')}
               </div>
             </div>
             <div>
               <div className="text-xs text-[#A3B3C9]">Vice-Captain</div>
               <div className="mt-1 text-base font-semibold text-[#F8FAFC]">
-                {statValue(team.viceCaptain)}
+                {statValue(team.viceCaptain, 'To be announced')}
               </div>
             </div>
             <div>
               <div className="text-xs text-[#A3B3C9]">Head Coach</div>
               <div className="mt-1 text-base font-semibold text-[#F8FAFC]">
-                {statValue(team.headCoach)}
+                {statValue(team.headCoach, 'To be announced')}
               </div>
             </div>
           </div>
@@ -206,10 +208,10 @@ export function TeamsExplorer({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">
-                Complete 2027 Squad ({squad.length} Players)
+                Active 2027 Squad ({squad.length} Players)
               </h2>
               <p className="mt-0.5 text-xs text-[#A3B3C9]">
-                Unconfirmed auction values or records display Not available. Click any player for career stats.
+                Active franchise roster only. Retired and historical legends live in the Players directory. Click any player for career stats.
               </p>
             </div>
           </div>
@@ -256,7 +258,7 @@ export function TeamsExplorer({
                       {p.bowlingStyle ? ` / ${p.bowlingStyle}` : ''}
                     </td>
                     <td className="py-3 pl-3 text-right font-mono text-xs tabular-nums text-[#F8FAFC]">
-                      {statValue(p.auctionPrice)}
+                      {statValue(p.auctionPrice, 'Undisclosed')}
                     </td>
                   </tr>
                 ))}
@@ -279,7 +281,7 @@ export function TeamsExplorer({
                     {p.isCaptain ? ' (C)' : p.isViceCaptain ? ' (VC)' : ''}
                   </span>
                   <span className="font-mono text-xs tabular-nums text-[#FFC928]">
-                    {statValue(p.auctionPrice)}
+                    {statValue(p.auctionPrice, 'Undisclosed')}
                   </span>
                 </div>
                 <div className="mt-1 text-xs text-[#A3B3C9]">
@@ -295,16 +297,18 @@ export function TeamsExplorer({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-[#F8FAFC] sm:text-3xl">
-            IPL 2027 Franchises
-          </h1>
-          <p className="mt-1 text-sm text-[#A3B3C9]">
-            Centralized, verified database across all 10 IPL teams. Select a franchise to inspect leadership, staff, and squads.
-          </p>
+      {!embedded && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className="font-display text-2xl font-bold text-[#F8FAFC] sm:text-3xl">
+              IPL 2027 Franchises
+            </h1>
+            <p className="mt-1 text-sm text-[#A3B3C9]">
+              Centralized, verified database across all 10 IPL teams. Select a franchise to inspect leadership, staff, and squads.
+            </p>
+          </div>
         </div>
-      </div>
+      )}
 
       {error && (
         <div className="rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 px-4 py-3 text-sm text-[#EF4444]">
@@ -355,13 +359,13 @@ export function TeamsExplorer({
                 <div>
                   <div className="text-[#A3B3C9]">Captain</div>
                   <div className="mt-0.5 font-medium text-[#F8FAFC] truncate">
-                    {statValue(team.captain)}
+                    {statValue(team.captain, 'TBA')}
                   </div>
                 </div>
                 <div>
                   <div className="text-[#A3B3C9]">Head Coach</div>
                   <div className="mt-0.5 font-medium text-[#F8FAFC] truncate">
-                    {statValue(team.headCoach)}
+                    {statValue(team.headCoach, 'TBA')}
                   </div>
                 </div>
               </div>

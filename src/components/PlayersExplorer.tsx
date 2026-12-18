@@ -15,22 +15,40 @@ import { TeamCrest } from './TeamCrest.tsx';
 
 interface PlayersExplorerProps {
   selectedPlayerSlug?: string | null;
+  embedded?: boolean;
   onSelectPlayer: (slug: string | null) => void;
 }
 
 const TEAM_CODES = ['ALL', 'CSK', 'MI', 'RCB', 'KKR', 'DC', 'PBKS', 'RR', 'SRH', 'GT', 'LSG'];
 const ROLES = ['all', 'Batter', 'Bowler', 'All-Rounder', 'Wicketkeeper'];
 
-export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersExplorerProps) {
+export function PlayersExplorer({
+  selectedPlayerSlug,
+  embedded = false,
+  onSelectPlayer,
+}: PlayersExplorerProps) {
   const [query, setQuery] = useState('');
+  const [scope, setScope] = useState<'active' | 'retired'>(() => {
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search).get('scope');
+      if (sp === 'retired' || sp === 'historical') return 'retired';
+    }
+    return 'active';
+  });
   const [teamFilter, setTeamFilter] = useState('ALL');
   const [roleFilter, setRoleFilter] = useState('all');
   const [originFilter, setOriginFilter] = useState<'all' | 'indian' | 'overseas'>('all');
   const [players, setPlayers] = useState<IplPlayerSummary[]>([]);
+  const [counts, setCounts] = useState<{ active: number; retired: number; total: number }>({
+    active: 0,
+    retired: 0,
+    total: 0,
+  });
   const [loading, setLoading] = useState(true);
 
   const [profile, setProfile] = useState<{
     player: IplPlayerSummary;
+    isActive2027?: boolean;
     squad2027: { auctionPrice: string | null; isCaptain: boolean; isViceCaptain: boolean } | null;
     currentTeam: IplTeam | null;
     careerStats: PlayerCareerStat | null;
@@ -44,14 +62,21 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
     let active = true;
     setLoading(true);
     const params = new URLSearchParams();
+    params.set('scope', scope);
     if (query.trim()) params.set('q', query.trim());
-    if (teamFilter !== 'ALL') params.set('team', teamFilter);
+    if (scope === 'active' && teamFilter !== 'ALL') params.set('team', teamFilter);
     if (roleFilter !== 'all') params.set('role', roleFilter);
     if (originFilter !== 'all') params.set('origin', originFilter);
 
-    apiRequest<{ players: IplPlayerSummary[] }>(`/api/ipl/players?${params.toString()}`)
+    apiRequest<{
+      players: IplPlayerSummary[];
+      counts?: { active: number; retired: number; total: number };
+    }>(`/api/ipl/players?${params.toString()}`)
       .then((res) => {
-        if (active) setPlayers(res.players);
+        if (active) {
+          setPlayers(res.players);
+          if (res.counts) setCounts(res.counts);
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -61,7 +86,7 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
     return () => {
       active = false;
     };
-  }, [query, teamFilter, roleFilter, originFilter]);
+  }, [scope, query, teamFilter, roleFilter, originFilter]);
 
   useEffect(() => {
     if (!selectedPlayerSlug) {
@@ -182,7 +207,7 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
     const summarySixes = careerStats ? careerStats.sixes : summedSeasons.sixes;
     const boundaryDisplay =
       summaryFours !== null || summarySixes !== null
-        ? `${summaryFours !== null ? summaryFours.toLocaleString() : 'N/A'} / ${summarySixes !== null ? summarySixes.toLocaleString() : 'N/A'}`
+        ? `${summaryFours !== null ? summaryFours.toLocaleString() : '—'} / ${summarySixes !== null ? summarySixes.toLocaleString() : '—'}`
         : null;
 
     const summaryWickets = careerStats?.wickets ?? summedSeasons.wickets;
@@ -279,7 +304,7 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
             <div>
               <div className="text-xs text-[#A3B3C9]">2027 Contract / Price</div>
               <div className="mt-1 font-mono text-sm font-semibold text-[#FFC928] tabular-nums">
-                {statValue(squad2027?.auctionPrice)}
+                {currentTeam ? statValue(squad2027?.auctionPrice, 'Undisclosed') : 'Retired / Historical'}
               </div>
             </div>
             <div>
@@ -287,7 +312,7 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
               <div className="mt-1 text-sm font-semibold text-[#F8FAFC]">
                 {franchises.length > 0
                   ? franchises.map((f) => f.teamCode).filter((v, i, a) => a.indexOf(v) === i).join(' · ')
-                  : 'Not available'}
+                  : currentTeam?.code ?? '—'}
               </div>
             </div>
           </div>
@@ -301,8 +326,8 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
             </h2>
             <p className="mt-0.5 text-xs text-[#A3B3C9]">
               {careerStats
-                ? 'Cricbuzz-verified IPL career batting totals. Unverified fields display Not available.'
-                : 'Aggregated from verified season records. Unrecorded metrics display Not available.'}
+                ? 'Verified IPL career batting totals across seasons played.'
+                : 'Aggregated from verified season logs where recorded.'}
             </p>
             <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
               {[
@@ -362,7 +387,7 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
           </h2>
           {seasonStats.length === 0 ? (
             <p className="mt-3 text-sm text-[#A3B3C9]">
-              Detailed season-by-season records: Not available in the verified archive yet.
+              No season-by-season IPL breakdown has been recorded for this player yet.
             </p>
           ) : (
             <div className="mt-4 overflow-x-auto">
@@ -417,7 +442,7 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
           </h2>
           {recentMatches.length === 0 ? (
             <p className="mt-3 text-sm text-[#A3B3C9]">
-              Verified last five match logs: Not available.
+              No recent match scorecard entries are logged yet.
             </p>
           ) : (
             <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-5">
@@ -435,7 +460,7 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
                       ? `${m.runsScored} (${m.ballsFaced ?? 0}b)`
                       : m.wicketsTaken !== null
                       ? `${m.wicketsTaken}/${m.runsConceded ?? 0} (${m.oversBowled ?? '-'} ov)`
-                      : 'Not available'}
+                      : 'Did not bat / bowl'}
                   </div>
                   <div className="mt-1 text-[#A3B3C9]">{m.venue}</div>
                   <div className="mt-1 text-[#22C55E]">{m.resultSummary}</div>
@@ -450,42 +475,83 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold text-[#F8FAFC] sm:text-3xl">
-          IPL Player Directory
-        </h1>
-        <p className="mt-1 text-sm text-[#A3B3C9]">
-          Search across centralized 2027 franchise squads and historical IPL legends.
+      {!embedded && (
+        <div>
+          <h1 className="font-display text-2xl font-bold text-[#F8FAFC] sm:text-3xl">
+            IPL Player Directory
+          </h1>
+          <p className="mt-1 text-sm text-[#A3B3C9]">
+            Search across centralized 2027 franchise squads and historical IPL legends.
+          </p>
+        </div>
+      )}
+
+      {/* Active Squads vs Historical & Retired Players Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-lg border border-[#23314F] bg-[#111D32] p-1">
+          <button
+            type="button"
+            onClick={() => setScope('active')}
+            className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+              scope === 'active'
+                ? 'bg-[#168BFF] text-[#F8FAFC]'
+                : 'text-[#A3B3C9] hover:text-[#F8FAFC]'
+            }`}
+          >
+            Active 2027 Squads{counts.active > 0 ? ` (${counts.active})` : ''}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setScope('retired');
+              setTeamFilter('ALL');
+            }}
+            className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+              scope === 'retired'
+                ? 'bg-[#FFC928] text-[#080F1D]'
+                : 'text-[#A3B3C9] hover:text-[#F8FAFC]'
+            }`}
+          >
+            Historical &amp; Retired{counts.retired > 0 ? ` (${counts.retired})` : ''}
+          </button>
+        </div>
+
+        <p className="text-xs text-[#A3B3C9]">
+          {scope === 'active'
+            ? 'Showing players currently listed on an active IPL 2027 franchise squad.'
+            : 'Retired legends, mentors, opted-out stars, and former IPL players.'}
         </p>
       </div>
 
       {/* Filters */}
       <div className="rounded-xl border border-[#23314F] bg-[#111D32] p-4 space-y-4">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+        <div className={`grid grid-cols-1 gap-3 ${scope === 'active' ? 'md:grid-cols-4' : 'md:grid-cols-3'}`}>
           <div className="relative md:col-span-2">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#A3B3C9]" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search player by name..."
+              placeholder={scope === 'active' ? 'Search active squad players...' : 'Search historical & retired players...'}
               aria-label="Search player by name"
               className="w-full rounded-lg border border-[#23314F] bg-[#080F1D] pl-9 pr-3.5 py-2 text-sm text-[#F8FAFC] placeholder:text-[#A3B3C9]/60 focus:border-[#20D9FF] focus:outline-none"
             />
           </div>
 
-          <select
-            value={teamFilter}
-            onChange={(e) => setTeamFilter(e.target.value)}
-            aria-label="Filter by team"
-            className="rounded-lg border border-[#23314F] bg-[#080F1D] px-3 py-2 text-sm text-[#F8FAFC] focus:border-[#20D9FF] focus:outline-none"
-          >
-            {TEAM_CODES.map((code) => (
-              <option key={code} value={code}>
-                {code === 'ALL' ? 'All Teams' : code}
-              </option>
-            ))}
-          </select>
+          {scope === 'active' && (
+            <select
+              value={teamFilter}
+              onChange={(e) => setTeamFilter(e.target.value)}
+              aria-label="Filter by team"
+              className="rounded-lg border border-[#23314F] bg-[#080F1D] px-3 py-2 text-sm text-[#F8FAFC] focus:border-[#20D9FF] focus:outline-none"
+            >
+              {TEAM_CODES.map((code) => (
+                <option key={code} value={code}>
+                  {code === 'ALL' ? 'All Teams' : code}
+                </option>
+              ))}
+            </select>
+          )}
 
           <select
             value={roleFilter}
@@ -519,7 +585,7 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
             ))}
           </div>
           <span className="text-xs text-[#A3B3C9] tabular-nums">
-            Showing {players.length} players
+            Showing {players.length} {scope === 'active' ? 'active' : 'historical'} players
           </span>
         </div>
       </div>
@@ -542,10 +608,10 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
               <thead>
                 <tr className="border-b border-[#23314F] bg-[#192A43]/50 text-xs font-medium text-[#A3B3C9]">
                   <th className="py-3 px-4">Player</th>
-                  <th className="py-3 px-3">2027 Team</th>
+                  <th className="py-3 px-3">{scope === 'active' ? '2027 Team' : 'Status'}</th>
                   <th className="py-3 px-3">Role</th>
                   <th className="py-3 px-3">Origin</th>
-                  <th className="py-3 px-4 text-right">2027 Price</th>
+                  <th className="py-3 px-4 text-right">{scope === 'active' ? '2027 Price' : 'Archive Note'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#23314F]/60">
@@ -568,8 +634,14 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
                     <td className="py-3 px-3 text-[#A3B3C9]">
                       {p.isOverseas ? `Overseas · ${p.country}` : 'Indian'}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-[#F8FAFC]">
-                      {statValue(p.auctionPrice)}
+                    <td className="py-3 px-4 text-right text-xs text-[#A3B3C9]">
+                      {scope === 'active' ? (
+                        <span className="font-mono tabular-nums text-[#F8FAFC]">
+                          {statValue(p.auctionPrice, 'Undisclosed')}
+                        </span>
+                      ) : (
+                        <span className="line-clamp-1 max-w-xs ml-auto">{p.bio || 'Former IPL player'}</span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -598,7 +670,9 @@ export function PlayersExplorer({ selectedPlayerSlug, onSelectPlayer }: PlayersE
                   <span>
                     {p.role} · {p.isOverseas ? p.country : 'Indian'}
                   </span>
-                  <span className="font-mono tabular-nums">{statValue(p.auctionPrice)}</span>
+                  <span className="font-mono tabular-nums">
+                    {scope === 'active' ? statValue(p.auctionPrice, 'Undisclosed') : 'Historical'}
+                  </span>
                 </div>
               </button>
             ))}

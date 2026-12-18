@@ -68,6 +68,8 @@ interface MatchRow {
 
 interface StatsExplorerProps {
   onSelectPlayer: (slug: string) => void;
+  mode?: 'stats' | 'seasons';
+  embedded?: boolean;
 }
 
 const SEASONS = Array.from({ length: 2027 - 2008 + 1 }, (_, i) => 2027 - i);
@@ -89,9 +91,16 @@ function shortChartName(fullName: string): string {
   return `${parts[0][0]}. ${parts[parts.length - 1]}`;
 }
 
-export function StatsExplorer({ onSelectPlayer }: StatsExplorerProps) {
+export function StatsExplorer({
+  onSelectPlayer,
+  mode = 'stats',
+  embedded = false,
+}: StatsExplorerProps) {
+  const isSeasonsMode = mode === 'seasons';
   const [selectedSeason, setSelectedSeason] = useState<string>('all');
-  const [allTimeMode, setAllTimeMode] = useState<'career' | 'single_season'>('career');
+  const [allTimeMode, setAllTimeMode] = useState<'career' | 'single_season'>(
+    isSeasonsMode ? 'single_season' : 'career',
+  );
   const [activeBoard, setActiveBoard] = useState<'batting' | 'bowling'>('batting');
   const [sortBy, setSortBy] = useState<SortField>('runs');
   const [careerRecords, setCareerRecords] = useState<StatRow[]>([]);
@@ -99,6 +108,15 @@ export function StatsExplorer({ onSelectPlayer }: StatsExplorerProps) {
   const [matchRows, setMatchRows] = useState<MatchRow[]>([]);
   const [sources, setSources] = useState<DataSourceRow[]>([]);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (isSeasonsMode) {
+      setAllTimeMode('single_season');
+    } else {
+      setAllTimeMode('career');
+    }
+    setSelectedSeason('all');
+  }, [isSeasonsMode]);
 
   useEffect(() => {
     let active = true;
@@ -211,17 +229,62 @@ export function StatsExplorer({ onSelectPlayer }: StatsExplorerProps) {
     [purpleCapLeaders, isCareerView],
   );
 
+  const finalsSection = matchRows.length > 0 && (
+    <section className="rounded-xl border border-[#23314F] bg-[#111D32] p-5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Trophy className="w-4 h-4 text-[#FFC928]" />
+          <h2 className="font-display text-base font-semibold text-[#F8FAFC]">
+            Verified IPL Finals &amp; Marquee Results (2008 – 2026)
+          </h2>
+        </div>
+        <span className="text-xs text-[#A3B3C9] tabular-nums">
+          {matchRows.length} {matchRows.length === 1 ? 'match' : 'matches'}
+        </span>
+      </div>
+      <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+        {matchRows.map((m) => (
+          <div
+            key={m.id}
+            className="rounded-lg border border-[#23314F] bg-[#080F1D] p-3.5 text-xs"
+          >
+            <div className="flex items-center justify-between font-mono text-[#A3B3C9]">
+              <span>IPL {m.season} · {m.matchDate}</span>
+              <span className="font-semibold text-[#20D9FF]">
+                {m.team1Code} vs {m.team2Code}
+              </span>
+            </div>
+            <div className="mt-1.5 text-sm font-semibold text-[#22C55E]">
+              {m.margin || 'Result recorded'}
+            </div>
+            <div className="mt-1 text-[#A3B3C9]">{m.venue}</div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-[#F8FAFC] sm:text-3xl">
-            IPL Player Statistics (2008 – 2027)
-          </h1>
-          <p className="mt-1 text-sm text-[#A3B3C9]">
-            Cricbuzz-verified all-time career leaders, season Orange &amp; Purple Caps, boundary records, and IPL Finals.
-          </p>
-        </div>
+        {!embedded ? (
+          <div>
+            <h1 className="font-display text-2xl font-bold text-[#F8FAFC] sm:text-3xl">
+              {isSeasonsMode ? 'IPL Historical Seasons (2008 – 2027)' : 'IPL Player Statistics (2008 – 2027)'}
+            </h1>
+            <p className="mt-1 text-sm text-[#A3B3C9]">
+              {isSeasonsMode
+                ? 'Season-by-season IPL finals, Orange & Purple Cap winners, and single-season records.'
+                : 'Cricbuzz-verified all-time career leaders, season Orange & Purple Caps, boundary records, and IPL Finals.'}
+            </p>
+          </div>
+        ) : (
+          <div className="text-sm text-[#A3B3C9]">
+            {isSeasonsMode
+              ? 'Season-by-season finals, Orange & Purple Caps, and single-season records.'
+              : 'All-time career leaders, batting & bowling records, and boundary charts.'}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-3">
           {selectedSeason === 'all' && (
@@ -229,7 +292,7 @@ export function StatsExplorer({ onSelectPlayer }: StatsExplorerProps) {
               <button
                 type="button"
                 onClick={() => setAllTimeMode('career')}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   allTimeMode === 'career'
                     ? 'bg-[#168BFF] text-[#F8FAFC]'
                     : 'text-[#A3B3C9] hover:text-[#F8FAFC]'
@@ -240,7 +303,7 @@ export function StatsExplorer({ onSelectPlayer }: StatsExplorerProps) {
               <button
                 type="button"
                 onClick={() => setAllTimeMode('single_season')}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   allTimeMode === 'single_season'
                     ? 'bg-[#168BFF] text-[#F8FAFC]'
                     : 'text-[#A3B3C9] hover:text-[#F8FAFC]'
@@ -272,6 +335,9 @@ export function StatsExplorer({ onSelectPlayer }: StatsExplorerProps) {
         </div>
       </div>
 
+      {/* Show IPL Finals first when browsing Historical Seasons */}
+      {isSeasonsMode && finalsSection}
+
       {/* Cap & Boundary Highlight Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <button
@@ -285,19 +351,19 @@ export function StatsExplorer({ onSelectPlayer }: StatsExplorerProps) {
             <Award className="w-4 h-4" />
           </div>
           <div className="mt-2 font-display text-lg font-bold text-[#F8FAFC]">
-            {orangeCapLeaders[0] ? orangeCapLeaders[0].name : 'Not available'}
+            {orangeCapLeaders[0] ? orangeCapLeaders[0].name : 'Season Pending'}
           </div>
           <div className="mt-1 font-mono text-2xl font-bold text-[#FFC928] tabular-nums">
             {orangeCapLeaders[0]?.runs != null
               ? `${orangeCapLeaders[0].runs.toLocaleString()} runs`
-              : 'Not available'}
+              : '—'}
           </div>
           <div className="mt-1 text-xs text-[#A3B3C9]">
             {orangeCapLeaders[0]
               ? isCareerView
                 ? `${orangeCapLeaders[0].franchisesLabel ?? orangeCapLeaders[0].teamCode} · ${orangeCapLeaders[0].matches ?? '-'} matches`
                 : `${orangeCapLeaders[0].teamCode} · IPL ${orangeCapLeaders[0].season}`
-              : 'Season not played / unrecorded'}
+              : 'Awaiting match results'}
           </div>
         </button>
 
@@ -312,19 +378,19 @@ export function StatsExplorer({ onSelectPlayer }: StatsExplorerProps) {
             <Flame className="w-4 h-4" />
           </div>
           <div className="mt-2 font-display text-lg font-bold text-[#F8FAFC]">
-            {purpleCapLeaders[0] ? purpleCapLeaders[0].name : 'Not available'}
+            {purpleCapLeaders[0] ? purpleCapLeaders[0].name : 'Season Pending'}
           </div>
           <div className="mt-1 font-mono text-2xl font-bold text-[#20D9FF] tabular-nums">
             {purpleCapLeaders[0]?.wickets != null
               ? `${purpleCapLeaders[0].wickets.toLocaleString()} wkts`
-              : 'Not available'}
+              : '—'}
           </div>
           <div className="mt-1 text-xs text-[#A3B3C9]">
             {purpleCapLeaders[0]
               ? isCareerView
                 ? `${purpleCapLeaders[0].franchisesLabel ?? purpleCapLeaders[0].teamCode} · ${purpleCapLeaders[0].matches ?? '-'} matches`
                 : `${purpleCapLeaders[0].teamCode} · IPL ${purpleCapLeaders[0].season}`
-              : 'Season not played / unrecorded'}
+              : 'Awaiting match results'}
           </div>
         </button>
 
@@ -339,19 +405,19 @@ export function StatsExplorer({ onSelectPlayer }: StatsExplorerProps) {
             <Zap className="w-4 h-4" />
           </div>
           <div className="mt-2 font-display text-lg font-bold text-[#F8FAFC]">
-            {mostSixesLeader ? mostSixesLeader.name : 'Not available'}
+            {mostSixesLeader ? mostSixesLeader.name : 'Season Pending'}
           </div>
           <div className="mt-1 font-mono text-2xl font-bold text-[#F8FAFC] tabular-nums">
             {mostSixesLeader?.sixes != null
               ? `${mostSixesLeader.sixes.toLocaleString()} sixes`
-              : 'Not available'}
+              : '—'}
           </div>
           <div className="mt-1 text-xs text-[#A3B3C9]">
             {mostSixesLeader
               ? isCareerView
                 ? `${mostSixesLeader.franchisesLabel ?? mostSixesLeader.teamCode} · ${mostSixesLeader.matches ?? '-'} matches`
                 : `${mostSixesLeader.teamCode} · IPL ${mostSixesLeader.season}`
-              : 'Awaiting verified season data'}
+              : 'Awaiting match results'}
           </div>
         </button>
 
@@ -366,19 +432,19 @@ export function StatsExplorer({ onSelectPlayer }: StatsExplorerProps) {
             <Zap className="w-4 h-4" />
           </div>
           <div className="mt-2 font-display text-lg font-bold text-[#F8FAFC]">
-            {mostFoursLeader ? mostFoursLeader.name : 'Not available'}
+            {mostFoursLeader ? mostFoursLeader.name : 'Season Pending'}
           </div>
           <div className="mt-1 font-mono text-2xl font-bold text-[#F8FAFC] tabular-nums">
             {mostFoursLeader?.fours != null
               ? `${mostFoursLeader.fours.toLocaleString()} fours`
-              : 'Not available'}
+              : '—'}
           </div>
           <div className="mt-1 text-xs text-[#A3B3C9]">
             {mostFoursLeader
               ? isCareerView
                 ? `${mostFoursLeader.franchisesLabel ?? mostFoursLeader.teamCode} · ${mostFoursLeader.matches ?? '-'} matches`
                 : `${mostFoursLeader.teamCode} · IPL ${mostFoursLeader.season}`
-              : 'Awaiting verified season data'}
+              : 'Awaiting match results'}
           </div>
         </button>
       </div>
@@ -535,7 +601,9 @@ export function StatsExplorer({ onSelectPlayer }: StatsExplorerProps) {
           <div className="mt-4 h-48 animate-pulse rounded-lg bg-[#080F1D]" />
         ) : sortedTable.length === 0 ? (
           <div className="mt-6 rounded-lg border border-[#23314F] bg-[#080F1D] p-6 text-center text-sm text-[#A3B3C9]">
-            No verified match statistics recorded for IPL {selectedSeason} yet (Not available).
+            {selectedSeason === '2027'
+              ? 'IPL 2027 has not started yet. Live statistics will populate once matches begin.'
+              : `No season records are currently archived for IPL ${selectedSeason}.`}
           </div>
         ) : (
           <div className="mt-4 overflow-x-auto">
@@ -593,7 +661,7 @@ export function StatsExplorer({ onSelectPlayer }: StatsExplorerProps) {
                     {activeBoard === 'batting' ? (
                       <>
                         <td className="py-2.5 px-3 text-right font-semibold text-[#FFC928]">
-                          {r.runs !== null ? r.runs.toLocaleString() : 'Not available'}
+                          {r.runs !== null ? r.runs.toLocaleString() : '—'}
                         </td>
                         <td className="py-2.5 px-3 text-right text-[#A3B3C9]">
                           {statValue(r.highestScore)}
@@ -607,13 +675,13 @@ export function StatsExplorer({ onSelectPlayer }: StatsExplorerProps) {
                         <td className="py-2.5 px-3 text-right text-[#A3B3C9]">
                           {r.hundreds !== null || r.fifties !== null
                             ? `${r.hundreds ?? 0}/${r.fifties ?? 0}`
-                            : 'Not available'}
+                            : '—'}
                         </td>
                         <td className="py-2.5 px-3 text-right text-[#F8FAFC]">
-                          {r.fours !== null ? r.fours.toLocaleString() : 'Not available'}
+                          {r.fours !== null ? r.fours.toLocaleString() : '—'}
                         </td>
                         <td className="py-2.5 pl-3 text-right text-[#F8FAFC]">
-                          {r.sixes !== null ? r.sixes.toLocaleString() : 'Not available'}
+                          {r.sixes !== null ? r.sixes.toLocaleString() : '—'}
                         </td>
                       </>
                     ) : (
@@ -622,7 +690,7 @@ export function StatsExplorer({ onSelectPlayer }: StatsExplorerProps) {
                           {statValue(r.overs)}
                         </td>
                         <td className="py-2.5 px-3 text-right font-semibold text-[#20D9FF]">
-                          {r.wickets !== null ? r.wickets.toLocaleString() : 'Not available'}
+                          {r.wickets !== null ? r.wickets.toLocaleString() : '—'}
                         </td>
                         <td className="py-2.5 px-3 text-right text-[#A3B3C9]">
                           {statValue(r.economy)}
@@ -644,40 +712,7 @@ export function StatsExplorer({ onSelectPlayer }: StatsExplorerProps) {
       </section>
 
       {/* Verified IPL Finals & Marquee Matches */}
-      {matchRows.length > 0 && (
-        <section className="rounded-xl border border-[#23314F] bg-[#111D32] p-5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Trophy className="w-4 h-4 text-[#FFC928]" />
-              <h2 className="font-display text-base font-semibold text-[#F8FAFC]">
-                Verified IPL Finals &amp; Marquee Results (2008 – 2026)
-              </h2>
-            </div>
-            <span className="text-xs text-[#A3B3C9] tabular-nums">
-              {matchRows.length} {matchRows.length === 1 ? 'match' : 'matches'}
-            </span>
-          </div>
-          <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-            {matchRows.map((m) => (
-              <div
-                key={m.id}
-                className="rounded-lg border border-[#23314F] bg-[#080F1D] p-3.5 text-xs"
-              >
-                <div className="flex items-center justify-between font-mono text-[#A3B3C9]">
-                  <span>IPL {m.season} · {m.matchDate}</span>
-                  <span className="font-semibold text-[#20D9FF]">
-                    {m.team1Code} vs {m.team2Code}
-                  </span>
-                </div>
-                <div className="mt-1.5 text-sm font-semibold text-[#22C55E]">
-                  {m.margin || 'Result recorded'}
-                </div>
-                <div className="mt-1 text-[#A3B3C9]">{m.venue}</div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+      {!isSeasonsMode && finalsSection}
 
       {/* Verified Data Sources */}
       {sources.length > 0 && (

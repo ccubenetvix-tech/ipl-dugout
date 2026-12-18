@@ -43,6 +43,7 @@ export interface IplPlayerSummary {
   isCaptain?: boolean;
   isViceCaptain?: boolean;
   isWicketkeeper?: boolean;
+  isActive2027?: boolean;
   imageUrl?: string | null;
   bio?: string | null;
   sourceUrl: string;
@@ -206,6 +207,58 @@ export interface RoomChatMessage {
   createdAt: string;
 }
 
+export interface DugoutMeetingInfo {
+  id: number;
+  roomId: number;
+  livekitRoomName: string;
+  status: 'idle' | 'active' | 'ended';
+  startedByMemberId: number | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  endedBy: string | null;
+  activePresenterMemberId: number | null;
+  updatedAt: string;
+}
+
+export interface DugoutMeetingParticipant {
+  id: number;
+  meetingId: number;
+  memberId: number;
+  displayName: string;
+  initials: string;
+  role: 'host' | 'member';
+  identity: string;
+  seatNumber: number; // 1..10
+  isMicEnabled: boolean;
+  isCameraEnabled: boolean;
+  isScreenSharing: boolean;
+  connectionStatus: 'connecting' | 'connected' | 'reconnecting';
+  joinedAt: string;
+  lastHeartbeatAt: string;
+}
+
+export interface DugoutMeetingPayload {
+  roomCode: string;
+  roomStatus: 'active' | 'locked' | 'closed';
+  maxParticipants: number;
+  turnConfigured: boolean;
+  iceServers: RTCIceServer[];
+  iceTtlSeconds: number;
+  meeting: DugoutMeetingInfo | null;
+  participants: DugoutMeetingParticipant[];
+  myParticipant: DugoutMeetingParticipant | null;
+  suggestedSeatNumber: number | null;
+}
+
+export interface MeetingReaction {
+  id: string;
+  memberId: number;
+  senderName: string;
+  seatNumber: number | null;
+  label: string;
+  createdAt: number;
+}
+
 export interface LeaderboardRow {
   rank: number;
   memberId: number;
@@ -252,9 +305,9 @@ export const PREDICTION_CATEGORY_META: {
   { key: 'lowest_team_score', title: 'Lowest Team Score', type: 'team', hint: 'Franchise posting lowest completed total' },
 ];
 
-export function statValue(val: string | number | null | undefined): string {
+export function statValue(val: string | number | null | undefined, fallback = '—'): string {
   if (val === null || val === undefined || val === '') {
-    return 'Not available';
+    return fallback;
   }
   return String(val);
 }

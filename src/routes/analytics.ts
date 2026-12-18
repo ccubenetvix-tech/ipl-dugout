@@ -1,11 +1,16 @@
 import crypto from 'crypto';
 import { Router } from 'express';
+import { eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
-import { analyticsEvents, feedback } from '../db/schema.ts';
+import { feedback } from '../db/schema.ts';
+import {
+  recordAnalyticsEvent,
+  recordAnalyticsEventSafe,
+  VISITOR_COOKIE,
+} from '../lib/analytics-tracker.ts';
 import { getCookieOptions, parseCookie, verifyCsrfOrigin } from '../middleware/auth.ts';
 
 const router = Router();
-const VISITOR_COOKIE = 'dugout_vid';
 
 // Simple in-memory rate limiter per visitor/session bucket (no raw IP persisted)
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
@@ -24,79 +29,74 @@ export function checkRateLimit(key: string, maxRequests: number, windowMs: numbe
   return true;
 }
 
-function detectDevice(ua: string): 'mobile' | 'tablet' | 'desktop' {
-  const lower = ua.toLowerCase();
-  if (/ipad|tablet|playbook|silk/.test(lower)) return 'tablet';
-  if (/mobi|android|iphone|ipod|blackberry|opera mini|iemobile/.test(lower)) return 'mobile';
-  return 'desktop';
-}
+const ALLOWED_CLIENT_EVENTS = new Set([
+  'page_view',
+  'xi_builder_open',
+  'predictions_open',
+  'explore_team_view',
+  'explore_player_view',
+  'explore_stats_view',
+  'explore_seasons_view',
+  'meeting_connection_failed',
+]);
 
-function detectBrowser(ua: string): string {
-  if (/edg\//i.test(ua)) return 'Edge';
-  if (/opr\//i.test(ua) || /opera/i.test(ua)) return 'Opera';
-  if (/chrome|crios/i.test(ua)) return 'Chrome';
-  if (/firefox|fxios/i.test(ua)) return 'Firefox';
-  if (/safari/i.test(ua)) return 'Safari';
-  return 'Other';
-}
+const ALLOWED_FEEDBACK_CATEGORIES = new Set([
+  'general',
+  'meet',
+  'chat',
+  'playing_xi',
+  'predictions',
+  'explore',
+  'bug',
+]);
 
-function detectApproxRegion(req: import('express').Request): string {
-  // Never store raw IP addresses — only read coarse CDN/edge country headers or Accept-Language
-  const country =
-    (req.headers['cf-ipcountry'] as string) ||
-    (req.headers['x-appengine-country'] as string) ||
-    (req.headers['x-vercel-ip-country'] as string);
-  if (country && country !== 'XX' && country !== 'ZZ') {
-    return country.toUpperCase();
+function resolveOrIssueVisitorCookie(req: import('express').Request, res: import('express').Response): string {
+  let visitorId = parseCookie(req.headers.cookie, VISITOR_COOKIE);
+  if (!visitorId || !/^[a-zA-Z0-9_-]{8,64}$/.test(visitorId)) {
+    const headerVid = req.headers['x-visitor-id'];
+    if (typeof headerVid === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(headerVid)) {
+      visitorId = headerVid;
+    } else {
+      visitorId = crypto.randomBytes(12).toString('hex');
+    }
+    res.cookie(VISITOR_COOKIE, visitorId, getCookieOptions());
   }
-  const lang = (req.headers['accept-language'] as string) || '';
-  if (lang.includes('en-IN') || lang.includes('hi')) return 'IN';
-  if (lang.includes('en-GB')) return 'GB';
-  if (lang.includes('en-AU')) return 'AU';
-  if (lang.includes('en-US')) return 'US';
-  return 'Global';
+  return visitorId;
 }
 
-function normalizeUtmSource(raw: unknown): 'telegram' | 'whatsapp' | 'direct' | 'other' {
-  if (typeof raw !== 'string') return 'direct';
-  const v = raw.toLowerCase().trim();
-  if (v === 'telegram' || v === 'tg') return 'telegram';
-  if (v === 'whatsapp' || v === 'wa') return 'whatsapp';
-  if (!v || v === 'direct') return 'direct';
-  return 'other';
-}
-
-// POST /api/analytics/track - Privacy-safe first-party telemetry (no IP stored)
+// POST /api/analytics/track - Privacy-safe first-party telemetry (no IP or chat content stored)
 router.post('/track', async (req, res) => {
   try {
-    let visitorId = parseCookie(req.headers.cookie, VISITOR_COOKIE);
-    if (!visitorId) {
-      visitorId = crypto.randomBytes(12).toString('hex');
-      res.cookie(VISITOR_COOKIE, visitorId, getCookieOptions());
-    }
+    const visitorId = resolveOrIssueVisitorCookie(req, res);
 
     if (!checkRateLimit(`track:${visitorId}`, 120, 60_000)) {
       res.status(429).json({ error: 'Rate limit exceeded' });
       return;
     }
 
-    const ua = (req.headers['user-agent'] as string) ?? '';
-    const eventType = typeof req.body?.eventType === 'string' ? req.body.eventType.slice(0, 40) : 'page_view';
-    const path = typeof req.body?.path === 'string' ? req.body.path.slice(0, 120) : '/';
-    const utmSource = normalizeUtmSource(req.body?.utmSource);
+    const rawEventType = typeof req.body?.eventType === 'string' ? req.body.eventType.trim() : 'page_view';
+    const eventType = ALLOWED_CLIENT_EVENTS.has(rawEventType) ? rawEventType : 'page_view';
+    const path = typeof req.body?.path === 'string' ? req.body.path.slice(0, 140) : '/';
     const roomCode = typeof req.body?.roomCode === 'string' ? req.body.roomCode.toUpperCase().slice(0, 12) : null;
     const teamCode = typeof req.body?.teamCode === 'string' ? req.body.teamCode.toUpperCase().slice(0, 8) : null;
+    const status = req.body?.status === 'error' || eventType === 'meeting_connection_failed' ? 'error' : 'ok';
+    const idempotencyKey =
+      typeof req.body?.idempotencyKey === 'string' && /^[a-zA-Z0-9:_-]{8,96}$/.test(req.body.idempotencyKey)
+        ? req.body.idempotencyKey
+        : null;
 
-    await db.insert(analyticsEvents).values({
+    await recordAnalyticsEventSafe({
+      req,
       visitorId,
+      sessionId: typeof req.body?.sessionId === 'string' ? req.body.sessionId : null,
       eventType,
       path,
-      utmSource,
-      deviceType: detectDevice(ua),
-      browser: detectBrowser(ua),
-      region: detectApproxRegion(req),
+      utmSource: req.body?.utmSource,
       roomCode,
       teamCode,
+      status,
+      metadata: req.body?.metadata && typeof req.body.metadata === 'object' ? req.body.metadata : null,
+      idempotencyKey,
     });
 
     res.json({ ok: true });
@@ -106,7 +106,7 @@ router.post('/track', async (req, res) => {
   }
 });
 
-// POST /api/feedback - Submit 6-question user feedback form
+// POST /api/analytics/feedback - Submit user feedback form with idempotency & transaction safety
 router.post('/feedback', async (req, res) => {
   try {
     if (!verifyCsrfOrigin(req)) {
@@ -114,8 +114,12 @@ router.post('/feedback', async (req, res) => {
       return;
     }
 
-    const visitorId = parseCookie(req.headers.cookie, VISITOR_COOKIE) || 'anon';
-    if (!checkRateLimit(`feedback:${visitorId}`, 10, 600_000)) {
+    const visitorId = resolveOrIssueVisitorCookie(req, res);
+    // Avoid blocking legitimate cookie-less requests on a shared global bucket
+    const rateKey = visitorId === 'anon'
+      ? `feedback:sess:${crypto.createHash('sha256').update(String(req.headers['user-agent'] ?? '')).digest('hex').slice(0, 12)}`
+      : `feedback:${visitorId}`;
+    if (!checkRateLimit(rateKey, 10, 600_000)) {
       res.status(429).json({ error: 'Too many feedback submissions. Please try again later.' });
       return;
     }
@@ -126,7 +130,11 @@ router.post('/feedback', async (req, res) => {
     const improveSuggestion = String(req.body?.improveSuggestion ?? '').trim();
     const wouldUseAgain = String(req.body?.wouldUseAgain ?? '').trim();
     const additionalNotes = String(req.body?.additionalNotes ?? '').trim();
+    const rawCategory = String(req.body?.category ?? 'general').toLowerCase().trim();
+    const category = ALLOWED_FEEDBACK_CATEGORIES.has(rawCategory) ? rawCategory : 'general';
     const roomCode = req.body?.roomCode ? String(req.body.roomCode).toUpperCase().trim().slice(0, 12) : null;
+    const rawSubmissionKey = typeof req.body?.submissionKey === 'string' ? req.body.submissionKey.trim() : '';
+    const submissionKey = /^[a-zA-Z0-9_-]{8,80}$/.test(rawSubmissionKey) ? rawSubmissionKey : null;
 
     if (
       !Number.isInteger(experienceRating) ||
@@ -145,32 +153,53 @@ router.post('/feedback', async (req, res) => {
       return;
     }
 
-    const [created] = await db
-      .insert(feedback)
-      .values({
-        roomCode,
-        experienceRating,
-        easeOfUseRating,
-        likedFeature: likedFeature.slice(0, 200),
-        improveSuggestion: improveSuggestion.slice(0, 1000),
-        wouldUseAgain,
-        additionalNotes: additionalNotes.slice(0, 1000),
-        status: 'new',
-      })
-      .returning();
+    const result = await db.transaction(async (tx) => {
+      if (submissionKey) {
+        const [existing] = await tx
+          .select()
+          .from(feedback)
+          .where(eq(feedback.submissionKey, submissionKey))
+          .limit(1);
+        if (existing) {
+          return { feedback: existing, duplicate: true as const };
+        }
+      }
 
-    await db.insert(analyticsEvents).values({
-      visitorId,
-      eventType: 'feedback_submit',
-      path: '/feedback',
-      utmSource: 'direct',
-      deviceType: detectDevice((req.headers['user-agent'] as string) ?? ''),
-      browser: detectBrowser((req.headers['user-agent'] as string) ?? ''),
-      region: detectApproxRegion(req),
-      roomCode,
+      const [created] = await tx
+        .insert(feedback)
+        .values({
+          roomCode,
+          category,
+          experienceRating,
+          easeOfUseRating,
+          likedFeature: likedFeature.slice(0, 200),
+          improveSuggestion: improveSuggestion.slice(0, 1000),
+          wouldUseAgain,
+          additionalNotes: additionalNotes.slice(0, 1000),
+          submissionKey,
+          status: 'new',
+        })
+        .returning();
+
+      await recordAnalyticsEvent({
+        tx,
+        req,
+        visitorId,
+        eventType: 'feedback_submit',
+        path: '/feedback',
+        utmSource: req.body?.utmSource,
+        roomCode,
+        metadata: { category, experienceRating, easeOfUseRating, wouldUseAgain },
+        idempotencyKey: submissionKey ? `fb:${submissionKey}` : null,
+      });
+
+      return { feedback: created, duplicate: false as const };
     });
 
-    res.status(201).json({ feedback: created });
+    res.status(result.duplicate ? 200 : 201).json({
+      feedback: result.feedback,
+      duplicate: result.duplicate,
+    });
   } catch (error) {
     console.error('Feedback submission error:', error);
     res.status(500).json({ error: 'Failed to submit feedback.' });

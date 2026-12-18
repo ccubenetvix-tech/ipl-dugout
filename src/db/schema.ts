@@ -17,6 +17,8 @@ export const users = pgTable('users', {
   uid: text('uid').notNull().unique(),
   email: text('email').notNull(),
   displayName: text('display_name'),
+  status: text('status').notNull().default('active'), // 'active' | 'inactive'
+  lastActiveAt: timestamp('last_active_at').defaultNow().notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -299,7 +301,11 @@ export const rooms = pgTable(
     description: text('description').default(''),
     status: text('status').notNull().default('active'), // 'active' | 'locked' | 'closed'
     maxMembers: integer('max_members').notNull().default(10),
+    creatorMemberId: integer('creator_member_id'),
+    creatorName: text('creator_name'),
+    idempotencyKey: text('idempotency_key'),
     predictionLockAt: timestamp('prediction_lock_at').notNull(),
+    lastActivityAt: timestamp('last_activity_at').defaultNow().notNull(),
     closedAt: timestamp('closed_at'),
     closedBy: text('closed_by'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -308,6 +314,9 @@ export const rooms = pgTable(
   (table) => [
     uniqueIndex('rooms_code_idx').on(table.code),
     index('rooms_status_idx').on(table.status),
+    index('rooms_created_idx').on(table.createdAt),
+    index('rooms_last_activity_idx').on(table.lastActivityAt),
+    index('rooms_idempotency_idx').on(table.idempotencyKey),
   ]
 );
 
@@ -323,13 +332,16 @@ export const roomMembers = pgTable(
     initials: text('initials').notNull(),
     sessionTokenHash: text('session_token_hash').notNull(),
     role: text('role').notNull().default('member'), // 'host' | 'member'
+    status: text('status').notNull().default('active'), // 'active' | 'left' | 'removed'
     isActive: boolean('is_active').notNull().default(true),
     isOnline: boolean('is_online').notNull().default(false),
     lastSeenAt: timestamp('last_seen_at').defaultNow().notNull(),
     joinedAt: timestamp('joined_at').defaultNow().notNull(),
+    leftAt: timestamp('left_at'),
   },
   (table) => [
     index('room_members_room_active_idx').on(table.roomId, table.isActive),
+    index('room_members_joined_idx').on(table.joinedAt),
     uniqueIndex('room_members_token_idx').on(table.sessionTokenHash),
   ]
 );
@@ -393,9 +405,13 @@ export const roomActivities = pgTable(
     actorName: text('actor_name').notNull(),
     actionType: text('action_type').notNull(),
     summary: text('summary').notNull(),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
-  (table) => [index('room_activities_room_idx').on(table.roomId, table.createdAt)]
+  (table) => [
+    index('room_activities_room_idx').on(table.roomId, table.createdAt),
+    index('room_activities_action_idx').on(table.actionType, table.createdAt),
+  ]
 );
 
 // Room-Scoped Chat Messages (Text & Audio Voice Notes — Purged Permanently on Room Close)
@@ -420,43 +436,150 @@ export const roomChatMessages = pgTable(
   (table) => [index('room_chat_messages_room_created_idx').on(table.roomId, table.createdAt)]
 );
 
+// Real-Time Dugout Meeting Metadata (Zero media/audio/video recording stored)
+export const dugoutMeetings = pgTable(
+  'dugout_meetings',
+  {
+    id: serial('id').primaryKey(),
+    roomId: integer('room_id')
+      .notNull()
+      .unique()
+      .references(() => rooms.id, { onDelete: 'cascade' }),
+    livekitRoomName: text('livekit_room_name').notNull().unique(),
+    status: text('status').notNull().default('idle'), // 'idle' | 'active' | 'ended'
+    startedByMemberId: integer('started_by_member_id').references(() => roomMembers.id, {
+      onDelete: 'set null',
+    }),
+    startedAt: timestamp('started_at'),
+    endedAt: timestamp('ended_at'),
+    endedBy: text('ended_by'),
+    activePresenterMemberId: integer('active_presenter_member_id').references(
+      () => roomMembers.id,
+      { onDelete: 'set null' },
+    ),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('dugout_meetings_room_idx').on(table.roomId)]
+);
+
+// Active Seated Participants in a Dugout Meeting (Strict max 10 seats, unique identity)
+export const dugoutMeetingParticipants = pgTable(
+  'dugout_meeting_participants',
+  {
+    id: serial('id').primaryKey(),
+    meetingId: integer('meeting_id')
+      .notNull()
+      .references(() => dugoutMeetings.id, { onDelete: 'cascade' }),
+    roomId: integer('room_id')
+      .notNull()
+      .references(() => rooms.id, { onDelete: 'cascade' }),
+    memberId: integer('member_id')
+      .notNull()
+      .references(() => roomMembers.id, { onDelete: 'cascade' }),
+    identity: text('identity').notNull().unique(),
+    seatNumber: integer('seat_number').notNull(), // 1..10
+    isMicEnabled: boolean('is_mic_enabled').notNull().default(true),
+    isCameraEnabled: boolean('is_camera_enabled').notNull().default(false),
+    isScreenSharing: boolean('is_screen_sharing').notNull().default(false),
+    connectionStatus: text('connection_status').notNull().default('connecting'), // 'connecting' | 'connected' | 'reconnecting'
+    joinedAt: timestamp('joined_at').defaultNow().notNull(),
+    lastHeartbeatAt: timestamp('last_heartbeat_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('dugout_meeting_seat_idx').on(table.meetingId, table.seatNumber),
+    uniqueIndex('dugout_meeting_member_idx').on(table.meetingId, table.memberId),
+    index('dugout_meeting_heartbeat_idx').on(table.lastHeartbeatAt),
+  ]
+);
+
+// Historical Dugout Meeting Sessions (accurate counts & duration without overwriting)
+export const meetingSessions = pgTable(
+  'meeting_sessions',
+  {
+    id: serial('id').primaryKey(),
+    meetingId: integer('meeting_id')
+      .notNull()
+      .references(() => dugoutMeetings.id, { onDelete: 'cascade' }),
+    roomId: integer('room_id')
+      .notNull()
+      .references(() => rooms.id, { onDelete: 'cascade' }),
+    startedByMemberId: integer('started_by_member_id').references(() => roomMembers.id, {
+      onDelete: 'set null',
+    }),
+    startedAt: timestamp('started_at').defaultNow().notNull(),
+    endedAt: timestamp('ended_at'),
+    endedBy: text('ended_by'),
+    durationSec: integer('duration_sec'),
+    peakParticipants: integer('peak_participants').notNull().default(1),
+    totalJoins: integer('total_joins').notNull().default(1),
+    connectedCount: integer('connected_count').notNull().default(0),
+    failedCount: integer('failed_count').notNull().default(0),
+  },
+  (table) => [
+    index('meeting_sessions_room_idx').on(table.roomId, table.startedAt),
+    index('meeting_sessions_started_idx').on(table.startedAt),
+  ]
+);
+
 // Platform Feedback Form Submissions
 export const feedback = pgTable(
   'feedback',
   {
     id: serial('id').primaryKey(),
     roomCode: text('room_code'),
+    category: text('category').notNull().default('general'), // 'general' | 'meet' | 'chat' | 'playing_xi' | 'predictions' | 'explore' | 'bug'
     experienceRating: integer('experience_rating').notNull(),
     easeOfUseRating: integer('ease_of_use_rating').notNull(),
     likedFeature: text('liked_feature').notNull(),
     improveSuggestion: text('improve_suggestion').notNull(),
     wouldUseAgain: text('would_use_again').notNull(), // 'Yes' | 'Maybe' | 'No'
     additionalNotes: text('additional_notes').default(''),
-    status: text('status').notNull().default('new'), // 'new' | 'reviewed'
+    submissionKey: text('submission_key'),
+    status: text('status').notNull().default('new'), // 'new' | 'reviewed' | 'resolved'
+    adminResponse: text('admin_response'),
+    reviewedBy: text('reviewed_by'),
+    reviewedAt: timestamp('reviewed_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
-  (table) => [index('feedback_created_idx').on(table.createdAt)]
+  (table) => [
+    index('feedback_created_idx').on(table.createdAt),
+    index('feedback_status_idx').on(table.status),
+    index('feedback_category_idx').on(table.category),
+    index('feedback_submission_key_idx').on(table.submissionKey),
+  ]
 );
 
-// Privacy-Respecting First-Party Analytics (Never stores raw IP addresses)
+// Privacy-Respecting First-Party Analytics (Never stores raw IP addresses or chat bodies)
 export const analyticsEvents = pgTable(
   'analytics_events',
   {
     id: serial('id').primaryKey(),
     visitorId: text('visitor_id').notNull(),
-    eventType: text('event_type').notNull(), // 'page_view' | 'room_create' | 'room_join' | 'xi_save' | 'prediction_save' | 'feedback_submit'
+    sessionId: text('session_id'),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    roomId: integer('room_id').references(() => rooms.id, { onDelete: 'set null' }),
+    eventType: text('event_type').notNull(),
     path: text('path').notNull(),
+    platform: text('platform').notNull().default('web'), // 'web' | 'android' | 'ios'
+    status: text('status').notNull().default('ok'), // 'ok' | 'error'
     utmSource: text('utm_source').notNull().default('direct'), // 'telegram' | 'whatsapp' | 'direct' | 'other'
     deviceType: text('device_type').notNull().default('desktop'), // 'mobile' | 'desktop' | 'tablet'
     browser: text('browser').notNull().default('Other'),
     region: text('region').notNull().default('Unknown'),
     roomCode: text('room_code'),
     teamCode: text('team_code'),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>(),
+    idempotencyKey: text('idempotency_key'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (table) => [
     index('analytics_created_idx').on(table.createdAt),
     index('analytics_event_type_idx').on(table.eventType),
     index('analytics_utm_idx').on(table.utmSource),
+    index('analytics_room_idx').on(table.roomId),
+    index('analytics_visitor_idx').on(table.visitorId),
+    index('analytics_platform_idx').on(table.platform),
+    index('analytics_type_created_idx').on(table.eventType, table.createdAt),
+    index('analytics_idempotency_idx').on(table.idempotencyKey),
   ]
 );

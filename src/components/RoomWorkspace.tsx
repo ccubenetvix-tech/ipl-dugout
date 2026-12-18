@@ -1,8 +1,7 @@
 import {
-  Award,
-  BarChart3,
   Check,
   ClipboardList,
+  Compass,
   Copy,
   Home,
   LayoutDashboard,
@@ -12,33 +11,35 @@ import {
   PlusCircle,
   Send,
   Share2,
-  Shield,
   Trophy,
-  UserCheck,
-  Users,
+  Video,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest, buildInviteUrl } from '../lib/api.ts';
-import { formatCountdown, type RoomChatMessage, type WorkspacePayload } from '../types/ipl.ts';
+import {
+  formatCountdown,
+  type DugoutMeetingInfo,
+  type DugoutMeetingParticipant,
+  type DugoutMeetingPayload,
+  type RoomChatMessage,
+  type WorkspacePayload,
+} from '../types/ipl.ts';
+import { DugoutMeetingLobby, type LobbyJoinOptions } from './DugoutMeetingLobby.tsx';
+import { ExploreIplHub, type ExploreTabKey } from './ExploreIplHub.tsx';
+import {
+  WebRtcDugoutRoom,
+  type RtcSignalEnvelope,
+  type WebRtcMeetingSession,
+  type WsConnectionStatus,
+} from './WebRtcDugoutRoom.tsx';
 import { LeaderboardView } from './LeaderboardView.tsx';
-import { PlayersExplorer } from './PlayersExplorer.tsx';
 import { PlayingXiBuilder } from './PlayingXiBuilder.tsx';
 import { RoomChatPanel } from './RoomChatPanel.tsx';
 import { RoomMembersPanel } from './RoomMembersPanel.tsx';
-import { StatsExplorer } from './StatsExplorer.tsx';
-import { TeamsExplorer } from './TeamsExplorer.tsx';
 import { TournamentPredictions } from './TournamentPredictions.tsx';
 
-export type RoomSectionKey =
-  | 'overview'
-  | 'teams'
-  | 'players'
-  | 'stats'
-  | 'xi-builder'
-  | 'predictions'
-  | 'leaderboard'
-  | 'members';
+export type RoomSectionKey = 'overview' | 'meet' | 'xi-builder' | 'predictions' | 'explore';
 
 interface RoomWorkspaceProps {
   roomCode: string;
@@ -49,13 +50,9 @@ interface RoomWorkspaceProps {
 
 const ROOM_SECTIONS: { key: RoomSectionKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { key: 'teams', label: 'IPL Teams', icon: Shield },
-  { key: 'players', label: 'Players', icon: UserCheck },
-  { key: 'stats', label: 'Player Statistics', icon: BarChart3 },
-  { key: 'xi-builder', label: 'Playing XI Builder', icon: ClipboardList },
+  { key: 'meet', label: 'Meet', icon: Video },
+  { key: 'xi-builder', label: 'Playing XI', icon: ClipboardList },
   { key: 'predictions', label: 'Predictions', icon: Trophy },
-  { key: 'leaderboard', label: 'Leaderboard', icon: Award },
-  { key: 'members', label: 'Room Members', icon: Users },
 ];
 
 export function RoomWorkspace({
@@ -65,6 +62,9 @@ export function RoomWorkspace({
   onRequireJoin,
 }: RoomWorkspaceProps) {
   const [section, setSection] = useState<RoomSectionKey>('overview');
+  const [overviewTab, setOverviewTab] = useState<'activity' | 'members'>('activity');
+  const [predictionsTab, setPredictionsTab] = useState<'picks' | 'leaderboard'>('picks');
+  const [exploreTab, setExploreTab] = useState<ExploreTabKey>('teams');
   const [workspace, setWorkspace] = useState<WorkspacePayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -85,6 +85,116 @@ export function RoomWorkspace({
   const [unreadCount, setUnreadCount] = useState(0);
   const chatOpenRef = useRef(chatOpen);
   chatOpenRef.current = chatOpen;
+
+  // Real-Time Dugout Meeting state (kept mounted across section/chat toggles so audio/video stay live)
+  const [meetingState, setMeetingState] = useState<DugoutMeetingPayload | null>(null);
+  const [loadingMeeting, setLoadingMeeting] = useState(false);
+  const [joiningMeeting, setJoiningMeeting] = useState(false);
+  const [meetingJoinError, setMeetingJoinError] = useState<string | null>(null);
+  const [meetingNotice, setMeetingNotice] = useState<string | null>(null);
+  const [meetingSession, setMeetingSession] = useState<WebRtcMeetingSession | null>(null);
+  const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('connecting');
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const rtcSignalHandlerRef = useRef<((msg: RtcSignalEnvelope) => void) | null>(null);
+
+  const sendRtcSignal = useCallback((data: Record<string, unknown>) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(data));
+      return true;
+    }
+    return false;
+  }, []);
+
+  const registerRtcSignalHandler = useCallback(
+    (handler: ((msg: RtcSignalEnvelope) => void) | null) => {
+      rtcSignalHandlerRef.current = handler;
+    },
+    [],
+  );
+
+  const fetchMeetingState = useCallback(async () => {
+    setLoadingMeeting(true);
+    try {
+      const data = await apiRequest<DugoutMeetingPayload>(`/api/rooms/${roomCode}/meeting`);
+      setMeetingState(data);
+    } catch {
+      // non-fatal when room is loading or closed
+    } finally {
+      setLoadingMeeting(false);
+    }
+  }, [roomCode]);
+
+  const handleJoinMeeting = useCallback(
+    async (opts: LobbyJoinOptions) => {
+      setJoiningMeeting(true);
+      setMeetingJoinError(null);
+      setMeetingNotice(null);
+      try {
+        const res = await apiRequest<{
+          seatNumber: number;
+          identity: string;
+          meeting: DugoutMeetingInfo;
+          participants: DugoutMeetingParticipant[];
+          iceServers: RTCIceServer[];
+          turnConfigured: boolean;
+          iceTtlSeconds: number;
+        }>(`/api/rooms/${roomCode}/meeting/join`, {
+          method: 'POST',
+          body: JSON.stringify({
+            micEnabled: opts.micEnabled,
+            cameraEnabled: opts.cameraEnabled,
+          }),
+        });
+        setMeetingSession({
+          seatNumber: res.seatNumber,
+          identity: res.identity,
+          initialMicEnabled: opts.micEnabled,
+          initialCameraEnabled: opts.cameraEnabled,
+          audioDeviceId: opts.audioDeviceId,
+          videoDeviceId: opts.videoDeviceId,
+          participants: res.participants,
+          startedAt: res.meeting.startedAt,
+          iceServers: res.iceServers,
+          turnConfigured: res.turnConfigured,
+          iceTtlSeconds: res.iceTtlSeconds,
+        });
+        setMeetingState((prev) =>
+          prev
+            ? {
+                ...prev,
+                meeting: res.meeting,
+                participants: res.participants,
+                iceServers: res.iceServers,
+                turnConfigured: res.turnConfigured,
+                iceTtlSeconds: res.iceTtlSeconds,
+              }
+            : prev,
+        );
+      } catch (err) {
+        setMeetingJoinError(
+          err instanceof Error ? err.message : 'Unable to join the Dugout meeting.',
+        );
+      } finally {
+        setJoiningMeeting(false);
+      }
+    },
+    [roomCode],
+  );
+
+  const handleLeaveMeeting = useCallback(
+    async (reason?: string) => {
+      setMeetingSession(null);
+      if (reason) setMeetingNotice(reason);
+      await apiRequest(`/api/rooms/${roomCode}/meeting/leave`, {
+        method: 'POST',
+        body: '{}',
+      }).catch(() => {});
+      fetchMeetingState();
+    },
+    [roomCode, fetchMeetingState],
+  );
 
   const appendChatMessage = useCallback(
     (incoming: RoomChatMessage, currentMemberId?: number) => {
@@ -120,6 +230,7 @@ export function RoomWorkspace({
         setChatMessages([]);
         setUnreadCount(0);
         setShareOpen(false);
+        setMeetingSession(null);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to open room.';
@@ -137,6 +248,8 @@ export function RoomWorkspace({
     setLoading(true);
     setChatMessages([]);
     setUnreadCount(0);
+    setMeetingSession(null);
+    setMeetingNotice(null);
     fetchWorkspace();
   }, [fetchWorkspace]);
 
@@ -147,10 +260,12 @@ export function RoomWorkspace({
     if (!workspaceStatus || workspaceStatus === 'closed') {
       setChatMessages([]);
       setUnreadCount(0);
+      setMeetingSession(null);
       return;
     }
     fetchChatHistory();
-  }, [workspaceStatus, fetchChatHistory]);
+    fetchMeetingState();
+  }, [workspaceStatus, fetchChatHistory, fetchMeetingState]);
 
   // Countdown tick
   useEffect(() => {
@@ -161,44 +276,159 @@ export function RoomWorkspace({
     return () => clearInterval(timer);
   }, [workspace?.room.predictionLockAt]);
 
-  // Real-time WebSocket presence & chat connection (disabled when room is closed)
+  // Real-time WebSocket connection with automatic exponential-backoff reconnection
   useEffect(() => {
-    if (!workspace || workspace.room.status === 'closed') return;
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${window.location.host}/ws?room=${encodeURIComponent(roomCode)}`;
-    const ws = new WebSocket(wsUrl);
+    if (!workspace || workspace.room.status === 'closed') {
+      setWsStatus('offline');
+      return;
+    }
 
-    const heartbeat = setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'ping' }));
+    let disposed = false;
+    let reconnectTimer: number | null = null;
+    let heartbeatTimer: number | null = null;
+    let attempt = 0;
+
+    const cleanupSocket = () => {
+      if (heartbeatTimer !== null) {
+        window.clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
       }
-    }, 25000);
-
-    ws.onmessage = (evt) => {
-      try {
-        const msg = JSON.parse(evt.data);
-        if (msg.event === 'presence:update' && Array.isArray(msg.payload?.onlineMemberIds)) {
-          setOnlineIds(msg.payload.onlineMemberIds);
-        } else if (msg.event === 'chat:message' && msg.payload) {
-          appendChatMessage(msg.payload as RoomChatMessage, currentMemberId);
-        } else if (msg.event === 'room:closed') {
-          setChatMessages([]);
-          setUnreadCount(0);
-          setShareOpen(false);
-          fetchWorkspace();
-        } else if (msg.event === 'room:updated') {
-          fetchWorkspace();
-        } else if (msg.event === 'member:removed') {
-          onRequireJoin(roomCode);
-        }
-      } catch {
-        // ignore
+      const existing = wsRef.current;
+      if (existing) {
+        wsRef.current = null;
+        existing.onopen = null;
+        existing.onmessage = null;
+        existing.onerror = null;
+        existing.onclose = null;
+        existing.close();
       }
     };
 
+    const scheduleReconnect = () => {
+      if (disposed || reconnectTimer !== null) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setWsStatus('offline');
+        return;
+      }
+      setWsStatus('reconnecting');
+      const delay = Math.min(15_000, 1000 * Math.pow(2, attempt));
+      attempt += 1;
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        connect();
+      }, delay);
+    };
+
+    const connect = () => {
+      if (disposed) return;
+      cleanupSocket();
+      setWsStatus(attempt === 0 ? 'connecting' : 'reconnecting');
+
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${proto}//${window.location.host}/ws?room=${encodeURIComponent(roomCode)}`;
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        if (disposed || wsRef.current !== ws) return;
+        attempt = 0;
+        setWsStatus('open');
+        heartbeatTimer = window.setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'ping' }));
+          }
+        }, 25_000);
+      };
+
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          if (typeof msg.event === 'string' && msg.event.startsWith('rtc:')) {
+            rtcSignalHandlerRef.current?.(msg as RtcSignalEnvelope);
+            return;
+          }
+          if (msg.event === 'presence:update' && Array.isArray(msg.payload?.onlineMemberIds)) {
+            setOnlineIds(msg.payload.onlineMemberIds);
+          } else if (msg.event === 'chat:message' && msg.payload) {
+            appendChatMessage(msg.payload as RoomChatMessage, currentMemberId);
+          } else if (msg.event === 'room:closed') {
+            disposed = true;
+            setChatMessages([]);
+            setUnreadCount(0);
+            setShareOpen(false);
+            setMeetingSession(null);
+            setMeetingNotice('This room was permanently closed and its Dugout meeting ended.');
+            fetchWorkspace();
+          } else if (msg.event === 'meeting:updated') {
+            fetchMeetingState();
+          } else if (msg.event === 'meeting:ended') {
+            setMeetingSession(null);
+            setMeetingNotice(
+              msg.payload?.endedBy
+                ? `The Dugout meeting was ended by ${msg.payload.endedBy}.`
+                : 'The Dugout meeting has ended.',
+            );
+            fetchMeetingState();
+          } else if (msg.event === 'meeting:participant-removed') {
+            if (currentMemberId && msg.payload?.memberId === currentMemberId) {
+              setMeetingSession(null);
+              setMeetingNotice('You were removed from the Dugout meeting by the host.');
+            }
+            fetchMeetingState();
+          } else if (msg.event === 'room:updated') {
+            fetchWorkspace();
+          } else if (msg.event === 'member:removed') {
+            disposed = true;
+            setMeetingSession(null);
+            onRequireJoin(roomCode);
+          }
+        } catch {
+          // ignore malformed messages
+        }
+      };
+
+      ws.onerror = () => {
+        // onclose will trigger reconnection
+      };
+
+      ws.onclose = (evt) => {
+        if (heartbeatTimer !== null) {
+          window.clearInterval(heartbeatTimer);
+          heartbeatTimer = null;
+        }
+        if (wsRef.current === ws) wsRef.current = null;
+        if (disposed) return;
+        // Do not retry unauthorized/closed-room codes
+        if (evt.code === 4000 || evt.code === 4001 || evt.code === 4003) {
+          setWsStatus('offline');
+          return;
+        }
+        scheduleReconnect();
+      };
+    };
+
+    const handleOnline = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      attempt = 0;
+      connect();
+    };
+    const handleOffline = () => {
+      setWsStatus('offline');
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    connect();
+
     return () => {
-      clearInterval(heartbeat);
-      ws.close();
+      disposed = true;
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      cleanupSocket();
     };
   }, [
     roomCode,
@@ -207,6 +437,7 @@ export function RoomWorkspace({
     currentMemberId,
     appendChatMessage,
     fetchWorkspace,
+    fetchMeetingState,
     onRequireJoin,
   ]);
 
@@ -305,10 +536,63 @@ export function RoomWorkspace({
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                <span className="truncate flex-1 text-left">{item.label}</span>
+                {item.key === 'meet' &&
+                  ((meetingSession !== null) ||
+                    (meetingState?.meeting?.status === 'active' &&
+                      (meetingState.participants.length ?? 0) > 0)) && (
+                    <span className="rounded bg-[#22C55E]/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#22C55E] tabular-nums">
+                      {meetingSession ? 'LIVE' : `${meetingState?.participants.length ?? 0}`}
+                    </span>
+                  )}
               </button>
             );
           })}
+
+          {room.status !== 'closed' && (
+            <button
+              type="button"
+              onClick={() => {
+                setChatOpen((v) => {
+                  const next = !v;
+                  if (next) setUnreadCount(0);
+                  return next;
+                });
+              }}
+              className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                chatOpen
+                  ? 'bg-[#192A43]/70 text-[#20D9FF]'
+                  : 'text-[#A3B3C9] hover:bg-[#111D32] hover:text-[#F8FAFC]'
+              }`}
+            >
+              <MessageSquare className="w-4 h-4 shrink-0" />
+              <span className="truncate flex-1 text-left">Chat</span>
+              {!chatOpen && unreadCount > 0 && (
+                <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-[#22C55E] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#080F1D]">
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          <div className="my-3 border-t border-[#23314F]" />
+
+          <button
+            type="button"
+            onClick={() => {
+              setSection('explore');
+              setSelectedTeamCode(null);
+              setSelectedPlayerSlug(null);
+            }}
+            className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+              section === 'explore'
+                ? 'bg-[#192A43] text-[#20D9FF]'
+                : 'text-[#A3B3C9] hover:bg-[#111D32] hover:text-[#F8FAFC]'
+            }`}
+          >
+            <Compass className="w-4 h-4 shrink-0" />
+            <span className="truncate flex-1 text-left">Explore IPL</span>
+          </button>
         </nav>
 
         <div className="border-t border-[#23314F] p-4 space-y-2 text-xs">
@@ -321,7 +605,7 @@ export function RoomWorkspace({
             onClick={onNavigateHome}
             className="mt-2 inline-flex items-center gap-1.5 text-[#20D9FF] hover:underline cursor-pointer"
           >
-            <Home className="w-3.5 h-3.5" /> Public Homepage
+            <Home className="w-3.5 h-3.5" /> Public Home
           </button>
         </div>
       </aside>
@@ -361,6 +645,15 @@ export function RoomWorkspace({
                   </span>
                   <span aria-hidden="true">·</span>
                   <span className="text-[#22C55E]">{onlineCount} online</span>
+                  {meetingState?.meeting?.status === 'active' &&
+                    meetingState.participants.length > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-[#20D9FF]">
+                          {meetingState.participants.length} in Meet
+                        </span>
+                      </>
+                    )}
                   <span aria-hidden="true">·</span>
                   <span>Lock: {countdown}</span>
                 </div>
@@ -431,6 +724,32 @@ export function RoomWorkspace({
                   </button>
                 );
               })}
+              <button
+                type="button"
+                onClick={() => {
+                  setSection('explore');
+                  setMobileMenuOpen(false);
+                }}
+                className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium cursor-pointer ${
+                  section === 'explore'
+                    ? 'bg-[#192A43] text-[#20D9FF]'
+                    : 'bg-[#111D32] text-[#A3B3C9]'
+                }`}
+              >
+                <Compass className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Explore IPL</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onNavigateHome();
+                }}
+                className="flex items-center gap-2 rounded-lg bg-[#111D32] px-3 py-2 text-xs font-medium text-[#A3B3C9] cursor-pointer"
+              >
+                <Home className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Public Home</span>
+              </button>
             </div>
           )}
 
@@ -522,8 +841,24 @@ export function RoomWorkspace({
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
+                        onClick={() => {
+                          setMeetingNotice(null);
+                          setSection('meet');
+                        }}
+                        className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg border border-[#20D9FF]/60 bg-[#168BFF]/20 px-4 py-2 text-xs font-semibold text-[#20D9FF] hover:bg-[#168BFF]/30 cursor-pointer"
+                      >
+                        <Video className="w-4 h-4" />
+                        {meetingSession
+                          ? 'Return to Meet Room'
+                          : meetingState?.meeting?.status === 'active' &&
+                              meetingState.participants.length > 0
+                            ? `Enter Meet Room (${meetingState.participants.length} in call)`
+                            : 'Enter Meet Room'}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setShareOpen(true)}
-                        className="inline-flex items-center gap-2 rounded-lg bg-[#FFC928] px-4 py-2 text-xs font-semibold text-[#080F1D] cursor-pointer"
+                        className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-[#FFC928] px-4 py-2 text-xs font-semibold text-[#080F1D] cursor-pointer"
                       >
                         <Share2 className="w-4 h-4" /> Invite Friends
                       </button>
@@ -559,103 +894,166 @@ export function RoomWorkspace({
                 </div>
               </div>
 
-              {/* Quick Navigation Cards */}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {[
-                  {
-                    key: 'xi-builder' as RoomSectionKey,
-                    title: 'Playing XI Builder',
-                    desc: `${workspace.myXis.length} saved · ${workspace.sharedXis.length} shared in room`,
-                  },
-                  {
-                    key: 'predictions' as RoomSectionKey,
-                    title: 'Tournament Predictions',
-                    desc: `${workspace.myPredictions.length} of 12 categories picked`,
-                  },
-                  {
-                    key: 'teams' as RoomSectionKey,
-                    title: 'Centralized IPL Teams',
-                    desc: 'All 10 franchises, coaches & 2027 squads',
-                  },
-                  {
-                    key: 'players' as RoomSectionKey,
-                    title: 'Player Profiles',
-                    desc: 'Search IPL stats, roles & last 5 matches',
-                  },
-                  {
-                    key: 'stats' as RoomSectionKey,
-                    title: 'IPL Statistics (2008–2027)',
-                    desc: 'Orange Cap, Purple Cap & boundary leaders',
-                  },
-                  {
-                    key: 'members' as RoomSectionKey,
-                    title: 'Room Members & Controls',
-                    desc: 'Presence roster & host management',
-                  },
-                ].map((card) => (
+              {/* Clean Sub-View Tabs: Activity & Members */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="inline-flex rounded-lg border border-[#23314F] bg-[#111D32] p-1">
                   <button
-                    key={card.key}
                     type="button"
-                    onClick={() => setSection(card.key)}
-                    className="rounded-xl border border-[#23314F] bg-[#111D32] p-5 text-left hover:border-[#20D9FF] transition-colors cursor-pointer"
+                    onClick={() => setOverviewTab('activity')}
+                    className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      overviewTab === 'activity'
+                        ? 'bg-[#168BFF] text-[#F8FAFC]'
+                        : 'text-[#A3B3C9] hover:text-[#F8FAFC]'
+                    }`}
                   >
-                    <div className="font-display text-base font-bold text-[#F8FAFC]">
-                      {card.title}
-                    </div>
-                    <div className="mt-1 text-xs text-[#A3B3C9]">{card.desc}</div>
-                    <div className="mt-3 text-xs font-medium text-[#20D9FF]">Open section →</div>
+                    Activity
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() => setOverviewTab('members')}
+                    className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+                      overviewTab === 'members'
+                        ? 'bg-[#168BFF] text-[#F8FAFC]'
+                        : 'text-[#A3B3C9] hover:text-[#F8FAFC]'
+                    }`}
+                  >
+                    Members ({membersWithLivePresence.length})
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[#A3B3C9]">
+                  <button
+                    type="button"
+                    onClick={() => setSection('xi-builder')}
+                    className="rounded-lg border border-[#23314F] bg-[#111D32] px-3 py-1.5 font-medium text-[#F8FAFC] hover:border-[#20D9FF] cursor-pointer"
+                  >
+                    Playing XI ({workspace.myXis.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSection('predictions')}
+                    className="rounded-lg border border-[#23314F] bg-[#111D32] px-3 py-1.5 font-medium text-[#F8FAFC] hover:border-[#20D9FF] cursor-pointer"
+                  >
+                    Predictions ({workspace.myPredictions.length}/12)
+                  </button>
+                </div>
               </div>
 
-              {/* Recent Room Activity */}
-              <section className="rounded-xl border border-[#23314F] bg-[#111D32] p-5">
-                <h2 className="font-display text-base font-semibold text-[#F8FAFC]">
-                  Room Activity
-                </h2>
-                <div className="mt-3 space-y-2">
-                  {workspace.activities.map((act) => (
-                    <div
-                      key={act.id}
-                      className="flex items-center justify-between gap-3 border-b border-[#23314F]/60 pb-2 text-xs last:border-b-0 last:pb-0"
-                    >
-                      <span className="text-[#F8FAFC]">{act.summary}</span>
-                      <span className="font-mono text-[#A3B3C9] shrink-0">
-                        {new Date(act.createdAt).toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </section>
+              {overviewTab === 'activity' ? (
+                <section className="rounded-xl border border-[#23314F] bg-[#111D32] p-5">
+                  <h2 className="font-display text-base font-semibold text-[#F8FAFC]">
+                    Recent Activity
+                  </h2>
+                  <div className="mt-3 space-y-2">
+                    {workspace.activities.length === 0 ? (
+                      <p className="text-xs text-[#A3B3C9]">No recent room activity yet.</p>
+                    ) : (
+                      workspace.activities.map((act) => (
+                        <div
+                          key={act.id}
+                          className="flex items-center justify-between gap-3 border-b border-[#23314F]/60 pb-2 text-xs last:border-b-0 last:pb-0"
+                        >
+                          <span className="text-[#F8FAFC]">{act.summary}</span>
+                          <span className="font-mono text-[#A3B3C9] shrink-0">
+                            {new Date(act.createdAt).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </section>
+              ) : (
+                <RoomMembersPanel
+                  room={room}
+                  currentMember={currentMember}
+                  members={membersWithLivePresence}
+                  onRefreshWorkspace={fetchWorkspace}
+                  onOpenCreateRoom={onOpenCreateRoom}
+                />
+              )}
             </div>
           )}
 
-          {section === 'teams' && (
-            <TeamsExplorer
+          {section === 'meet' && !meetingSession && (
+            <div className="space-y-3">
+              {meetingNotice && (
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-[#20D9FF]/40 bg-[#168BFF]/10 px-4 py-2.5 text-xs text-[#E0F2FE]">
+                  <span>{meetingNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setMeetingNotice(null)}
+                    className="text-[#93C5FD] hover:text-[#F8FAFC] cursor-pointer"
+                    aria-label="Dismiss notice"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+              <DugoutMeetingLobby
+                roomCode={room.code}
+                roomName={room.name}
+                currentMember={currentMember}
+                meetingState={meetingState}
+                loading={loadingMeeting}
+                joining={joiningMeeting}
+                joinError={meetingJoinError}
+                onRefresh={fetchMeetingState}
+                onJoin={handleJoinMeeting}
+              />
+            </div>
+          )}
+
+          {/* Persistent native WebRTC Meeting Session (never unmounts when chatting or browsing!) */}
+          {meetingSession && room.status !== 'closed' && (
+            <WebRtcDugoutRoom
+              roomCode={room.code}
+              roomName={room.name}
+              currentMember={currentMember}
+              session={meetingSession}
+              serverParticipants={meetingState?.participants ?? meetingSession.participants}
+              wsStatus={wsStatus}
+              sendSignal={sendRtcSignal}
+              registerSignalHandler={registerRtcSignalHandler}
+              unreadChatCount={unreadCount}
+              isChatOpen={chatOpen}
+              isMinimized={section !== 'meet'}
+              onExpand={() => setSection('meet')}
+              onMinimize={() => setSection('overview')}
+              onToggleChat={() => {
+                setChatOpen((v) => {
+                  const next = !v;
+                  if (next) setUnreadCount(0);
+                  return next;
+                });
+              }}
+              onLeave={(reason) => handleLeaveMeeting(reason)}
+              onMeetingEndedByHost={(reason) => {
+                setMeetingSession(null);
+                setMeetingNotice(reason || 'The Dugout meeting has ended.');
+                fetchMeetingState();
+              }}
+              onRefreshMeetingState={fetchMeetingState}
+            />
+          )}
+
+          {section === 'explore' && (
+            <ExploreIplHub
+              embedded
+              activeTab={exploreTab}
               selectedTeamCode={selectedTeamCode}
+              selectedPlayerSlug={selectedPlayerSlug}
+              onChangeTab={(tab) => {
+                setExploreTab(tab);
+                setSelectedTeamCode(null);
+                setSelectedPlayerSlug(null);
+              }}
               onSelectTeam={setSelectedTeamCode}
               onSelectPlayer={(slug) => {
                 setSelectedPlayerSlug(slug);
-                setSection('players');
-              }}
-            />
-          )}
-
-          {section === 'players' && (
-            <PlayersExplorer
-              selectedPlayerSlug={selectedPlayerSlug}
-              onSelectPlayer={setSelectedPlayerSlug}
-            />
-          )}
-
-          {section === 'stats' && (
-            <StatsExplorer
-              onSelectPlayer={(slug) => {
-                setSelectedPlayerSlug(slug);
-                setSection('players');
+                if (slug) setExploreTab('players');
               }}
             />
           )}
@@ -671,32 +1069,49 @@ export function RoomWorkspace({
           )}
 
           {section === 'predictions' && (
-            <TournamentPredictions
-              roomCode={room.code}
-              isRoomClosed={room.status === 'closed'}
-              predictionLockAt={room.predictionLockAt}
-              isPredictionLocked={Boolean(room.isPredictionLocked)}
-              myPredictions={workspace.myPredictions}
-              roomPredictions={workspace.roomPredictions}
-              onRefreshWorkspace={fetchWorkspace}
-            />
-          )}
+            <div className="space-y-5">
+              <div className="inline-flex rounded-lg border border-[#23314F] bg-[#111D32] p-1">
+                <button
+                  type="button"
+                  onClick={() => setPredictionsTab('picks')}
+                  className={`rounded-md px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    predictionsTab === 'picks'
+                      ? 'bg-[#168BFF] text-[#F8FAFC]'
+                      : 'text-[#A3B3C9] hover:text-[#F8FAFC]'
+                  }`}
+                >
+                  My Picks
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPredictionsTab('leaderboard')}
+                  className={`rounded-md px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    predictionsTab === 'leaderboard'
+                      ? 'bg-[#168BFF] text-[#F8FAFC]'
+                      : 'text-[#A3B3C9] hover:text-[#F8FAFC]'
+                  }`}
+                >
+                  Leaderboard
+                </button>
+              </div>
 
-          {section === 'leaderboard' && (
-            <LeaderboardView
-              preSeasonMessage={workspace.leaderboard.preSeasonMessage}
-              standings={workspace.leaderboard.standings}
-            />
-          )}
-
-          {section === 'members' && (
-            <RoomMembersPanel
-              room={room}
-              currentMember={currentMember}
-              members={membersWithLivePresence}
-              onRefreshWorkspace={fetchWorkspace}
-              onOpenCreateRoom={onOpenCreateRoom}
-            />
+              {predictionsTab === 'picks' ? (
+                <TournamentPredictions
+                  roomCode={room.code}
+                  isRoomClosed={room.status === 'closed'}
+                  predictionLockAt={room.predictionLockAt}
+                  isPredictionLocked={Boolean(room.isPredictionLocked)}
+                  myPredictions={workspace.myPredictions}
+                  roomPredictions={workspace.roomPredictions}
+                  onRefreshWorkspace={fetchWorkspace}
+                />
+              ) : (
+                <LeaderboardView
+                  preSeasonMessage={workspace.leaderboard.preSeasonMessage}
+                  standings={workspace.leaderboard.standings}
+                />
+              )}
+            </div>
           )}
         </main>
       </div>
@@ -715,18 +1130,15 @@ export function RoomWorkspace({
         onMessageCreated={(m) => appendChatMessage(m, currentMember.id)}
       />
 
-      {/* Compact Mobile Bottom Navigation Bar */}
+      {/* Compact Mobile Bottom Navigation Bar (5 core Dugout actions) */}
       <nav
         className="fixed bottom-0 inset-x-0 z-30 flex lg:hidden items-center justify-around border-t border-[#23314F] bg-[#080F1D]/95 px-2 py-2 backdrop-blur-md"
         aria-label="Mobile Room Bar"
       >
         {(
           [
-            { key: 'overview', label: 'Home', icon: LayoutDashboard },
-            { key: 'teams', label: 'Teams', icon: Shield },
-            { key: 'xi-builder', label: 'XI', icon: ClipboardList },
-            { key: 'predictions', label: 'Picks', icon: Trophy },
-            { key: 'members', label: 'Room', icon: Users },
+            { key: 'overview', label: 'Overview', icon: LayoutDashboard },
+            { key: 'meet', label: 'Meet', icon: Video },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
@@ -745,6 +1157,7 @@ export function RoomWorkspace({
             </button>
           );
         })}
+
         {room.status !== 'closed' && (
           <button
             type="button"
@@ -765,6 +1178,29 @@ export function RoomWorkspace({
             )}
           </button>
         )}
+
+        {(
+          [
+            { key: 'xi-builder', label: 'XI', icon: ClipboardList },
+            { key: 'predictions', label: 'Picks', icon: Trophy },
+          ] as const
+        ).map((item) => {
+          const Icon = item.icon;
+          const active = section === item.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setSection(item.key)}
+              className={`flex flex-col items-center gap-0.5 rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                active ? 'text-[#20D9FF]' : 'text-[#A3B3C9]'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
       </nav>
     </div>
   );

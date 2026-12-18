@@ -1,10 +1,26 @@
 import fs from 'fs/promises';
 import path from 'path';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lt } from 'drizzle-orm';
 import { db } from '../db/index.ts';
-import { roomActivities, roomChatMessages, rooms } from '../db/schema.ts';
+import {
+  dugoutMeetingParticipants,
+  dugoutMeetings,
+  meetingSessions,
+  roomActivities,
+  roomChatMessages,
+  rooms,
+} from '../db/schema.ts';
+import { recordAnalyticsEvent, recordAnalyticsEventSafe } from './analytics-tracker.ts';
 
 export const AUDIO_STORAGE_ROOT = path.resolve(process.cwd(), 'storage', 'room-audio');
+export const MEETING_STALE_TIMEOUT_MS = 60_000;
+
+type StaleParticipantCallback = (events: { roomCode: string; memberId: number; ended: boolean }[]) => void;
+let onStaleParticipantsRemoved: StaleParticipantCallback = () => {};
+
+export function registerStaleMeetingHook(fn: StaleParticipantCallback) {
+  onStaleParticipantsRemoved = fn;
+}
 
 const pendingRetryRoomIds = new Set<number>();
 
@@ -96,22 +112,73 @@ export async function permanentlyCloseRoom(params: PermanentlyCloseRoomParams) {
     // Always delete any room chat messages immediately
     await tx.delete(roomChatMessages).where(eq(roomChatMessages.roomId, existing.id));
 
+    // Also end any active Dugout meeting & release all seats
+    const [meetingRow] = await tx
+      .select({ id: dugoutMeetings.id, livekitRoomName: dugoutMeetings.livekitRoomName })
+      .from(dugoutMeetings)
+      .where(eq(dugoutMeetings.roomId, existing.id))
+      .limit(1);
+
+    let livekitRoomName: string | null = null;
+    const now = new Date();
+    if (meetingRow) {
+      livekitRoomName = meetingRow.livekitRoomName;
+      await tx
+        .delete(dugoutMeetingParticipants)
+        .where(eq(dugoutMeetingParticipants.meetingId, meetingRow.id));
+      await tx
+        .update(dugoutMeetings)
+        .set({
+          status: 'ended',
+          endedAt: now,
+          endedBy: params.closedByLabel.slice(0, 120),
+          activePresenterMemberId: null,
+          updatedAt: now,
+        })
+        .where(eq(dugoutMeetings.id, meetingRow.id));
+
+      const [openSession] = await tx
+        .select()
+        .from(meetingSessions)
+        .where(and(eq(meetingSessions.meetingId, meetingRow.id), isNull(meetingSessions.endedAt)))
+        .orderBy(desc(meetingSessions.startedAt))
+        .limit(1);
+      if (openSession) {
+        const durationSec = Math.max(0, Math.round((now.getTime() - openSession.startedAt.getTime()) / 1000));
+        await tx
+          .update(meetingSessions)
+          .set({ endedAt: now, endedBy: params.closedByLabel.slice(0, 120), durationSec })
+          .where(eq(meetingSessions.id, openSession.id));
+        await recordAnalyticsEvent({
+          tx,
+          visitorId: 'system',
+          roomId: existing.id,
+          roomCode: existing.code,
+          eventType: 'meeting_ended',
+          path: `/room/${existing.code}/meet`,
+          metadata: { reason: 'room_closed', durationSec },
+          idempotencyKey: `meet_end:${openSession.id}`,
+        });
+      }
+    }
+
     if (existing.status === 'closed') {
       return {
         notFound: false as const,
         alreadyClosed: true as const,
         room: existing,
         filenames,
+        livekitRoomName,
       };
     }
 
-    const now = new Date();
     const [updated] = await tx
       .update(rooms)
       .set({
         status: 'closed',
         closedAt: now,
         closedBy: params.closedByLabel.slice(0, 120),
+        lastActivityAt: now,
         updatedAt: now,
       })
       .where(eq(rooms.id, existing.id))
@@ -125,11 +192,23 @@ export async function permanentlyCloseRoom(params: PermanentlyCloseRoomParams) {
       summary: params.summary.slice(0, 200),
     });
 
+    await recordAnalyticsEvent({
+      tx,
+      visitorId: params.actorMemberId ? `member_${params.actorMemberId}` : 'admin',
+      roomId: existing.id,
+      roomCode: existing.code,
+      eventType: 'room_close',
+      path: `/room/${existing.code}`,
+      metadata: { closedBy: params.actionType },
+      idempotencyKey: `room_close:${existing.id}`,
+    });
+
     return {
       notFound: false as const,
       alreadyClosed: false as const,
       room: updated,
       filenames,
+      livekitRoomName,
     };
   });
 
@@ -138,6 +217,149 @@ export async function permanentlyCloseRoom(params: PermanentlyCloseRoomParams) {
   }
 
   return txResult;
+}
+
+export async function cleanupRoomMeeting(
+  roomId: number,
+  endedBy = 'System cleanup',
+): Promise<void> {
+  const [meeting] = await db
+    .select({ id: dugoutMeetings.id, livekitRoomName: dugoutMeetings.livekitRoomName })
+    .from(dugoutMeetings)
+    .where(eq(dugoutMeetings.roomId, roomId))
+    .limit(1);
+
+  if (!meeting) return;
+
+  const now = new Date();
+  await db
+    .delete(dugoutMeetingParticipants)
+    .where(eq(dugoutMeetingParticipants.meetingId, meeting.id));
+  await db
+    .update(dugoutMeetings)
+    .set({
+      status: 'ended',
+      endedAt: now,
+      endedBy: endedBy.slice(0, 120),
+      activePresenterMemberId: null,
+      updatedAt: now,
+    })
+    .where(eq(dugoutMeetings.id, meeting.id));
+
+  const [openSession] = await db
+    .select()
+    .from(meetingSessions)
+    .where(and(eq(meetingSessions.meetingId, meeting.id), isNull(meetingSessions.endedAt)))
+    .orderBy(desc(meetingSessions.startedAt))
+    .limit(1);
+  if (openSession) {
+    const durationSec = Math.max(0, Math.round((now.getTime() - openSession.startedAt.getTime()) / 1000));
+    await db
+      .update(meetingSessions)
+      .set({ endedAt: now, endedBy: endedBy.slice(0, 120), durationSec })
+      .where(eq(meetingSessions.id, openSession.id));
+  }
+}
+
+export async function sweepStaleMeetingParticipants(): Promise<void> {
+  try {
+    const cutoff = new Date(Date.now() - MEETING_STALE_TIMEOUT_MS);
+    const removed = await db
+      .delete(dugoutMeetingParticipants)
+      .where(lt(dugoutMeetingParticipants.lastHeartbeatAt, cutoff))
+      .returning({
+        meetingId: dugoutMeetingParticipants.meetingId,
+        roomId: dugoutMeetingParticipants.roomId,
+        memberId: dugoutMeetingParticipants.memberId,
+      });
+
+    const affectedMeetingIds = new Set(removed.map((r) => r.meetingId));
+    if (affectedMeetingIds.size === 0) return;
+
+    const events: { roomCode: string; memberId: number; ended: boolean }[] = [];
+
+    for (const meetingId of affectedMeetingIds) {
+      const removedForMeeting = removed.filter((r) => r.meetingId === meetingId);
+      const removedMembers = new Set(removedForMeeting.map((r) => r.memberId));
+      const [meeting] = await db
+        .select()
+        .from(dugoutMeetings)
+        .where(eq(dugoutMeetings.id, meetingId))
+        .limit(1);
+      if (!meeting) continue;
+
+      const [roomRow] = await db
+        .select({ code: rooms.code })
+        .from(rooms)
+        .where(eq(rooms.id, meeting.roomId))
+        .limit(1);
+
+      const remaining = await db
+        .select({ id: dugoutMeetingParticipants.id })
+        .from(dugoutMeetingParticipants)
+        .where(eq(dugoutMeetingParticipants.meetingId, meetingId));
+
+      const now = new Date();
+      const ended = remaining.length === 0 && meeting.status === 'active';
+      const updates: Partial<typeof dugoutMeetings.$inferInsert> = { updatedAt: now };
+      if (meeting.activePresenterMemberId && removedMembers.has(meeting.activePresenterMemberId)) {
+        updates.activePresenterMemberId = null;
+      }
+      if (ended) {
+        updates.status = 'ended';
+        updates.endedAt = now;
+        updates.endedBy = 'Session timeout';
+        updates.activePresenterMemberId = null;
+      }
+
+      await db.update(dugoutMeetings).set(updates).where(eq(dugoutMeetings.id, meetingId));
+
+      if (ended) {
+        const [openSession] = await db
+          .select()
+          .from(meetingSessions)
+          .where(and(eq(meetingSessions.meetingId, meeting.id), isNull(meetingSessions.endedAt)))
+          .orderBy(desc(meetingSessions.startedAt))
+          .limit(1);
+        if (openSession) {
+          const durationSec = Math.max(0, Math.round((now.getTime() - openSession.startedAt.getTime()) / 1000));
+          await db
+            .update(meetingSessions)
+            .set({ endedAt: now, endedBy: 'Session timeout', durationSec })
+            .where(eq(meetingSessions.id, openSession.id));
+          await recordAnalyticsEventSafe({
+            visitorId: 'system',
+            roomId: meeting.roomId,
+            roomCode: roomRow?.code ?? null,
+            eventType: 'meeting_ended',
+            path: `/room/${roomRow?.code ?? ''}/meet`,
+            metadata: { reason: 'timeout', durationSec },
+            idempotencyKey: `meet_end:${openSession.id}`,
+          });
+        }
+      }
+
+      if (roomRow) {
+        for (const rm of removedForMeeting) {
+          events.push({ roomCode: roomRow.code, memberId: rm.memberId, ended });
+          await recordAnalyticsEventSafe({
+            visitorId: `member_${rm.memberId}`,
+            roomId: meeting.roomId,
+            roomCode: roomRow.code,
+            eventType: 'meeting_left',
+            path: `/room/${roomRow.code}/meet`,
+            metadata: { reason: 'timeout' },
+          });
+        }
+      }
+    }
+
+    if (events.length > 0) {
+      onStaleParticipantsRemoved(events);
+    }
+  } catch (error) {
+    console.error('Sweep stale meeting participants error:', error);
+  }
 }
 
 export async function sweepClosedRoomAudio(): Promise<void> {
@@ -151,6 +373,9 @@ export async function sweepClosedRoomAudio(): Promise<void> {
     const closedIds = closedRooms.map((r) => r.id);
     if (closedIds.length > 0) {
       await db.delete(roomChatMessages).where(inArray(roomChatMessages.roomId, closedIds));
+      await db
+        .delete(dugoutMeetingParticipants)
+        .where(inArray(dugoutMeetingParticipants.roomId, closedIds));
     }
 
     // 2. Delete any pending retry or orphaned disk directories for closed/deleted rooms

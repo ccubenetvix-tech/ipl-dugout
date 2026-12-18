@@ -4,7 +4,8 @@ import express, { Router } from 'express';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
-  analyticsEvents,
+  dugoutMeetingParticipants,
+  dugoutMeetings,
   players,
   playingXis,
   predictions,
@@ -15,6 +16,7 @@ import {
   teamSquads,
 } from '../db/schema.ts';
 import { ensureIplSeeded } from '../db/seed-ipl.ts';
+import { recordAnalyticsEvent, recordAnalyticsEventSafe } from '../lib/analytics-tracker.ts';
 import {
   permanentlyCloseRoom,
   resolveRoomAudioDir,
@@ -31,6 +33,7 @@ import {
   verifyCsrfOrigin,
 } from '../middleware/auth.ts';
 import { checkRateLimit } from './analytics.ts';
+import meetingsRouter, { registerMeetingBroadcastHook } from './meetings.ts';
 
 // Broadcast callback wired by server.ts WebSocket server
 type RoomBroadcastFn = (roomCode: string, event: string, payload: unknown) => void;
@@ -50,6 +53,7 @@ export function registerRoomRealtimeHooks(hooks: {
   closeRoomSockets: CloseRoomSocketsFn;
 }) {
   broadcastToRoom = hooks.broadcast;
+  registerMeetingBroadcastHook(hooks.broadcast);
   getOnlineMemberIds = hooks.getOnlineIds;
   disconnectMemberSocket = hooks.disconnectMember;
   closeRoomSockets = hooks.closeRoomSockets;
@@ -191,8 +195,37 @@ router.post('/create', async (req, res) => {
     const roomName = rawRoomName
       ? rawRoomName.slice(0, 60)
       : `${displayName.split(' ')[0]}'s Dugout`;
+    const rawIdempotencyKey =
+      typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : '';
+    const idempotencyKey = /^[a-zA-Z0-9_-]{8,80}$/.test(rawIdempotencyKey)
+      ? rawIdempotencyKey
+      : null;
 
     const result = await db.transaction(async (tx) => {
+      if (idempotencyKey) {
+        const [existingRoom] = await tx
+          .select()
+          .from(rooms)
+          .where(eq(rooms.idempotencyKey, idempotencyKey))
+          .limit(1);
+        if (existingRoom) {
+          const [existingHost] = await tx
+            .select({
+              id: roomMembers.id,
+              roomId: roomMembers.roomId,
+              displayName: roomMembers.displayName,
+              initials: roomMembers.initials,
+              role: roomMembers.role,
+              isActive: roomMembers.isActive,
+              joinedAt: roomMembers.joinedAt,
+            })
+            .from(roomMembers)
+            .where(and(eq(roomMembers.roomId, existingRoom.id), eq(roomMembers.role, 'host')))
+            .limit(1);
+          return { room: existingRoom, member: existingHost ?? null, rawToken: null, duplicate: true as const };
+        }
+      }
+
       // Check room cap (target initial scale 1,000 active rooms)
       const [{ value: activeRoomCount }] = await tx
         .select({ value: sql<number>`count(*)::int` })
@@ -221,6 +254,7 @@ router.post('/create', async (req, res) => {
         throw new Error('CODE_GENERATION_FAILED');
       }
 
+      const now = new Date();
       const [room] = await tx
         .insert(rooms)
         .values({
@@ -229,7 +263,10 @@ router.post('/create', async (req, res) => {
           description: 'Private IPL 2027 strategy room',
           status: 'active',
           maxMembers: 10,
+          creatorName: displayName,
+          idempotencyKey,
           predictionLockAt: DEFAULT_PREDICTION_LOCK,
+          lastActivityAt: now,
         })
         .returning();
 
@@ -244,6 +281,7 @@ router.post('/create', async (req, res) => {
           initials: getInitials(displayName),
           sessionTokenHash: tokenHash,
           role: 'host',
+          status: 'active',
           isActive: true,
           isOnline: true,
         })
@@ -257,6 +295,12 @@ router.post('/create', async (req, res) => {
           joinedAt: roomMembers.joinedAt,
         });
 
+      const [updatedRoom] = await tx
+        .update(rooms)
+        .set({ creatorMemberId: member.id, creatorName: displayName })
+        .where(eq(rooms.id, room.id))
+        .returning();
+
       await tx.insert(roomActivities).values({
         roomId: room.id,
         memberId: member.id,
@@ -265,24 +309,28 @@ router.post('/create', async (req, res) => {
         summary: `${displayName} created room ${room.code}`,
       });
 
-      return { room, member, rawToken };
+      await recordAnalyticsEvent({
+        tx,
+        req,
+        visitorId,
+        roomId: room.id,
+        roomCode: room.code,
+        eventType: 'room_create',
+        path: `/room/${room.code}`,
+        utmSource,
+        idempotencyKey: idempotencyKey ? `room_create:${idempotencyKey}` : `room_create:${room.id}`,
+      });
+
+      return { room: updatedRoom, member, rawToken, duplicate: false as const };
     });
 
-    await db.insert(analyticsEvents).values({
-      visitorId,
-      eventType: 'room_create',
-      path: `/room/${result.room.code}`,
-      utmSource: ['telegram', 'whatsapp', 'direct'].includes(utmSource) ? utmSource : 'other',
-      deviceType: /mobi|android|iphone/i.test(req.headers['user-agent'] ?? '') ? 'mobile' : 'desktop',
-      browser: 'Web',
-      region: 'Global',
-      roomCode: result.room.code,
-    });
-
-    res.cookie(ROOM_COOKIE_NAME, result.rawToken, getCookieOptions());
-    res.status(201).json({
+    if (result.rawToken) {
+      res.cookie(ROOM_COOKIE_NAME, result.rawToken, getCookieOptions());
+    }
+    res.status(result.duplicate ? 200 : 201).json({
       room: result.room,
       member: result.member,
+      duplicate: result.duplicate,
     });
   } catch (error) {
     if (error instanceof Error && error.message === 'PLATFORM_ROOM_CAP') {
@@ -418,6 +466,7 @@ router.post('/join', async (req, res) => {
       const rawToken = generateSessionToken();
       const tokenHash = hashSessionToken(rawToken);
 
+      const now = new Date();
       const [member] = await tx
         .insert(roomMembers)
         .values({
@@ -426,6 +475,7 @@ router.post('/join', async (req, res) => {
           initials: getInitials(displayName),
           sessionTokenHash: tokenHash,
           role: 'member',
+          status: 'active',
           isActive: true,
           isOnline: true,
         })
@@ -439,12 +489,29 @@ router.post('/join', async (req, res) => {
           joinedAt: roomMembers.joinedAt,
         });
 
+      await tx
+        .update(rooms)
+        .set({ lastActivityAt: now, updatedAt: now })
+        .where(eq(rooms.id, roomRow.id));
+
       await tx.insert(roomActivities).values({
         roomId: roomRow.id,
         memberId: member.id,
         actorName: displayName,
         actionType: 'member_joined',
         summary: `${displayName} joined the room`,
+      });
+
+      await recordAnalyticsEvent({
+        tx,
+        req,
+        visitorId,
+        roomId: roomRow.id,
+        roomCode: roomRow.code,
+        eventType: 'room_join',
+        path: `/room/${roomRow.code}`,
+        utmSource,
+        idempotencyKey: `room_join:${roomRow.id}:${member.id}`,
       });
 
       return {
@@ -469,17 +536,6 @@ router.post('/join', async (req, res) => {
     }
 
     if (!result.rejoined) {
-      await db.insert(analyticsEvents).values({
-        visitorId,
-        eventType: 'room_join',
-        path: `/room/${result.room.code}`,
-        utmSource: ['telegram', 'whatsapp', 'direct'].includes(utmSource) ? utmSource : 'other',
-        deviceType: /mobi|android|iphone/i.test(req.headers['user-agent'] ?? '') ? 'mobile' : 'desktop',
-        browser: 'Web',
-        region: 'Global',
-        roomCode: result.room.code,
-      });
-
       broadcastToRoom(result.room.code, 'room:updated', { reason: 'member_joined' });
     }
 
@@ -688,7 +744,8 @@ router.patch('/:code/settings', requireRoomMember, async (req: RoomMemberRequest
       return;
     }
 
-    const updates: Partial<typeof rooms.$inferInsert> = { updatedAt: new Date() };
+    const now = new Date();
+    const updates: Partial<typeof rooms.$inferInsert> = { updatedAt: now, lastActivityAt: now };
     if (typeof req.body?.name === 'string' && req.body.name.trim().length >= 2) {
       updates.name = req.body.name.trim().slice(0, 60);
     }
@@ -747,10 +804,56 @@ router.delete('/:code/members/:memberId', requireRoomMember, async (req: RoomMem
       return;
     }
 
+    const now = new Date();
     await db
       .update(roomMembers)
-      .set({ isActive: false, isOnline: false })
+      .set({ isActive: false, isOnline: false, status: 'removed', leftAt: now })
       .where(eq(roomMembers.id, target.id));
+    await db.update(rooms).set({ lastActivityAt: now, updatedAt: now }).where(eq(rooms.id, room.id));
+    await recordAnalyticsEventSafe({
+      req,
+      roomId: room.id,
+      roomCode: room.code,
+      eventType: 'member_removed',
+      path: `/room/${room.code}`,
+      metadata: { targetMemberId: target.id },
+    });
+
+    // Also evict member from any active Dugout meeting seat
+    const [activeMeeting] = await db
+      .select({
+        id: dugoutMeetings.id,
+        livekitRoomName: dugoutMeetings.livekitRoomName,
+        activePresenterMemberId: dugoutMeetings.activePresenterMemberId,
+      })
+      .from(dugoutMeetings)
+      .where(eq(dugoutMeetings.roomId, room.id))
+      .limit(1);
+
+    if (activeMeeting) {
+      const [removedSeat] = await db
+        .delete(dugoutMeetingParticipants)
+        .where(
+          and(
+            eq(dugoutMeetingParticipants.meetingId, activeMeeting.id),
+            eq(dugoutMeetingParticipants.memberId, target.id),
+          ),
+        )
+        .returning({ identity: dugoutMeetingParticipants.identity });
+
+      if (removedSeat) {
+        if (activeMeeting.activePresenterMemberId === target.id) {
+          await db
+            .update(dugoutMeetings)
+            .set({ activePresenterMemberId: null, updatedAt: new Date() })
+            .where(eq(dugoutMeetings.id, activeMeeting.id));
+        }
+        broadcastToRoom(room.code, 'meeting:participant-removed', {
+          memberId: target.id,
+          identity: removedSeat.identity,
+        });
+      }
+    }
 
     await db.insert(roomActivities).values({
       roomId: room.id,
@@ -766,6 +869,44 @@ router.delete('/:code/members/:memberId', requireRoomMember, async (req: RoomMem
   } catch (error) {
     console.error('Remove member error:', error);
     res.status(500).json({ error: 'Failed to remove member.' });
+  }
+});
+
+// POST /api/rooms/:code/leave - Member voluntarily leaves a room
+router.post('/:code/leave', requireRoomMember, async (req: RoomMemberRequest, res) => {
+  try {
+    const { room, member } = req.roomContext!;
+    const now = new Date();
+    await db
+      .update(roomMembers)
+      .set({ isActive: false, isOnline: false, status: 'left', leftAt: now })
+      .where(eq(roomMembers.id, member.id));
+
+    await db.update(rooms).set({ lastActivityAt: now, updatedAt: now }).where(eq(rooms.id, room.id));
+
+    await db.insert(roomActivities).values({
+      roomId: room.id,
+      memberId: member.id,
+      actorName: member.displayName,
+      actionType: 'member_left',
+      summary: `${member.displayName} left the room`,
+    });
+
+    await recordAnalyticsEventSafe({
+      req,
+      roomId: room.id,
+      roomCode: room.code,
+      eventType: 'member_left',
+      path: `/room/${room.code}`,
+    });
+
+    disconnectMemberSocket(room.code, member.id);
+    broadcastToRoom(room.code, 'room:updated', { reason: 'member_left', memberId: member.id });
+    res.clearCookie(ROOM_COOKIE_NAME, { path: '/' });
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Leave room error:', error);
+    res.status(500).json({ error: 'Failed to leave room.' });
   }
 });
 
@@ -886,20 +1027,28 @@ router.post('/:code/xis', requireRoomMember, async (req: RoomMemberRequest, res)
       })
       .returning();
 
-    const visitorId = parseCookie(req.headers.cookie, 'dugout_vid') || 'anon';
-    await db.insert(analyticsEvents).values({
-      visitorId,
-      eventType: 'xi_save',
-      path: `/room/${room.code}/xi-builder`,
-      utmSource: 'direct',
-      deviceType: /mobi|android|iphone/i.test(req.headers['user-agent'] ?? '') ? 'mobile' : 'desktop',
-      browser: 'Web',
-      region: 'Global',
+    const now = new Date();
+    await db.update(rooms).set({ lastActivityAt: now, updatedAt: now }).where(eq(rooms.id, room.id));
+
+    await recordAnalyticsEventSafe({
+      req,
+      roomId: room.id,
       roomCode: room.code,
       teamCode: validated.data.teamCode,
+      eventType: 'xi_created',
+      path: `/room/${room.code}/xi-builder`,
+      metadata: { isShared: created.isShared },
     });
 
     if (created.isShared) {
+      await recordAnalyticsEventSafe({
+        req,
+        roomId: room.id,
+        roomCode: room.code,
+        teamCode: created.teamCode,
+        eventType: 'xi_shared',
+        path: `/room/${room.code}/xi-builder`,
+      });
       await db.insert(roomActivities).values({
         roomId: room.id,
         memberId: member.id,
@@ -953,6 +1102,16 @@ router.put('/:code/xis/:id', requireRoomMember, async (req: RoomMemberRequest, r
       .where(eq(playingXis.id, existing.id))
       .returning();
 
+    await db.update(rooms).set({ lastActivityAt: new Date(), updatedAt: new Date() }).where(eq(rooms.id, room.id));
+    await recordAnalyticsEventSafe({
+      req,
+      roomId: room.id,
+      roomCode: room.code,
+      teamCode: updated.teamCode,
+      eventType: 'xi_updated',
+      path: `/room/${room.code}/xi-builder`,
+    });
+
     if (updated.isShared) {
       broadcastToRoom(room.code, 'room:updated', { reason: 'xi_updated' });
     }
@@ -988,12 +1147,21 @@ router.patch('/:code/xis/:id/share', requireRoomMember, async (req: RoomMemberRe
       .returning();
 
     if (nextShared) {
+      await db.update(rooms).set({ lastActivityAt: new Date(), updatedAt: new Date() }).where(eq(rooms.id, room.id));
       await db.insert(roomActivities).values({
         roomId: room.id,
         memberId: member.id,
         actorName: member.displayName,
         actionType: 'xi_shared',
         summary: `${member.displayName} shared ${updated.teamCode} XI "${updated.name}"`,
+      });
+      await recordAnalyticsEventSafe({
+        req,
+        roomId: room.id,
+        roomCode: room.code,
+        teamCode: updated.teamCode,
+        eventType: 'xi_shared',
+        path: `/room/${room.code}/xi-builder`,
       });
     }
 
@@ -1020,6 +1188,15 @@ router.delete('/:code/xis/:id', requireRoomMember, async (req: RoomMemberRequest
       res.status(404).json({ error: 'Playing XI not found.' });
       return;
     }
+
+    await recordAnalyticsEventSafe({
+      req,
+      roomId: room.id,
+      roomCode: room.code,
+      teamCode: deleted[0].teamCode,
+      eventType: 'xi_deleted',
+      path: `/room/${room.code}/xi-builder`,
+    });
 
     if (deleted[0].isShared) {
       broadcastToRoom(room.code, 'room:updated', { reason: 'xi_deleted' });
@@ -1056,6 +1233,19 @@ router.put('/:code/predictions', requireRoomMember, async (req: RoomMemberReques
       return;
     }
 
+    const [existingPred] = await db
+      .select({ id: predictions.id })
+      .from(predictions)
+      .where(
+        and(
+          eq(predictions.roomId, room.id),
+          eq(predictions.memberId, member.id),
+          eq(predictions.categoryKey, categoryKey),
+        ),
+      )
+      .limit(1);
+
+    const now = new Date();
     const [saved] = await db
       .insert(predictions)
       .values({
@@ -1064,29 +1254,44 @@ router.put('/:code/predictions', requireRoomMember, async (req: RoomMemberReques
         categoryKey,
         selectionValue: selectionValue.slice(0, 100),
         selectionLabel: selectionLabel.slice(0, 120),
-        updatedAt: new Date(),
+        updatedAt: now,
       })
       .onConflictDoUpdate({
         target: [predictions.roomId, predictions.memberId, predictions.categoryKey],
         set: {
           selectionValue: selectionValue.slice(0, 100),
           selectionLabel: selectionLabel.slice(0, 120),
-          updatedAt: new Date(),
+          updatedAt: now,
         },
       })
       .returning();
 
-    const visitorId = parseCookie(req.headers.cookie, 'dugout_vid') || 'anon';
-    await db.insert(analyticsEvents).values({
-      visitorId,
-      eventType: 'prediction_save',
-      path: `/room/${room.code}/predictions`,
-      utmSource: 'direct',
-      deviceType: /mobi|android|iphone/i.test(req.headers['user-agent'] ?? '') ? 'mobile' : 'desktop',
-      browser: 'Web',
-      region: 'Global',
+    await db.update(rooms).set({ lastActivityAt: now, updatedAt: now }).where(eq(rooms.id, room.id));
+
+    await recordAnalyticsEventSafe({
+      req,
+      roomId: room.id,
       roomCode: room.code,
+      eventType: existingPred ? 'prediction_updated' : 'prediction_created',
+      path: `/room/${room.code}/predictions`,
+      metadata: { categoryKey },
     });
+
+    const [{ value: totalMemberPreds }] = await db
+      .select({ value: sql<number>`count(*)::int` })
+      .from(predictions)
+      .where(and(eq(predictions.roomId, room.id), eq(predictions.memberId, member.id)));
+
+    if (Number(totalMemberPreds) >= PREDICTION_CATEGORIES.length) {
+      await recordAnalyticsEventSafe({
+        req,
+        roomId: room.id,
+        roomCode: room.code,
+        eventType: 'predictions_completed',
+        path: `/room/${room.code}/predictions`,
+        idempotencyKey: `pred_complete:${room.id}:${member.id}`,
+      });
+    }
 
     await db.insert(roomActivities).values({
       roomId: room.id,
@@ -1189,6 +1394,16 @@ router.post('/:code/chat', requireRoomMember, async (req: RoomMemberRequest, res
       })
       .returning();
 
+    // Count-only analytics event — never store chat message contents
+    await db.update(rooms).set({ lastActivityAt: new Date(), updatedAt: new Date() }).where(eq(rooms.id, room.id));
+    await recordAnalyticsEventSafe({
+      req,
+      roomId: room.id,
+      roomCode: room.code,
+      eventType: 'chat_message_sent',
+      path: `/room/${room.code}/chat`,
+    });
+
     const message = serializeChatMessage(room.code, inserted);
     broadcastToRoom(room.code, 'chat:message', message);
     res.status(201).json({ message });
@@ -1273,6 +1488,17 @@ router.post(
         })
         .returning();
 
+      // Count-only analytics event — never store audio content or filenames
+      await db.update(rooms).set({ lastActivityAt: new Date(), updatedAt: new Date() }).where(eq(rooms.id, room.id));
+      await recordAnalyticsEventSafe({
+        req,
+        roomId: room.id,
+        roomCode: room.code,
+        eventType: 'voice_note_sent',
+        path: `/room/${room.code}/chat`,
+        metadata: audioDurationSec ? { durationSec: audioDurationSec } : null,
+      });
+
       const message = serializeChatMessage(room.code, inserted);
       broadcastToRoom(room.code, 'chat:message', message);
       res.status(201).json({ message });
@@ -1331,5 +1557,8 @@ router.get('/:code/chat/audio/:messageId', requireRoomMember, async (req: RoomMe
     res.status(500).json({ error: 'Failed to play voice message.' });
   }
 });
+
+// Mount Dugout real-time meeting endpoints scoped to existing room membership
+router.use('/:code/meeting', meetingsRouter);
 
 export default router;

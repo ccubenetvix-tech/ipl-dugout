@@ -1,6 +1,6 @@
 {
   "name": "IPL Dugout 2027",
   "description": "Your Room. Your XI. Your Predictions. IPL Dugout 2027 by WICKETVERSE — a collaborative IPL strategy, player analytics, Playing XI builder, and tournament prediction platform.",
-  "requestFramePermissions": ["microphone"],
+  "requestFramePermissions": ["microphone", "camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

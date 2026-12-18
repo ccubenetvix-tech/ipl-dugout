@@ -10,7 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { apiRequest } from '../lib/api.ts';
+import { apiRequest, trackAnalyticsEvent } from '../lib/api.ts';
 import type { IplPlayerSummary, IplTeam, SavedPlayingXi } from '../types/ipl.ts';
 import { TeamCrest } from './TeamCrest.tsx';
 
@@ -47,6 +47,14 @@ export function PlayingXiBuilder({
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [viewMode, setViewMode] = useState<'builder' | 'shared'>('builder');
   const [inspectSharedXi, setInspectSharedXi] = useState<SavedPlayingXi | null>(null);
+
+  useEffect(() => {
+    trackAnalyticsEvent({
+      eventType: 'xi_builder_open',
+      path: roomCode ? `/room/${roomCode}/xi-builder` : '/xi-builder',
+      roomCode: roomCode || undefined,
+    });
+  }, [roomCode]);
 
   useEffect(() => {
     apiRequest<{ teams: IplTeam[] }>('/api/ipl/teams')

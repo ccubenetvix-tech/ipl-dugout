@@ -101,16 +101,18 @@ export const requireAdmin = async (
     }
 
     // Sync user record atomically
+    const now = new Date();
     await db
       .insert(users)
       .values({
         uid: decoded.uid,
         email,
         displayName: decoded.name ?? email.split('@')[0],
+        lastActiveAt: now,
       })
       .onConflictDoUpdate({
         target: users.uid,
-        set: { email, displayName: decoded.name ?? email.split('@')[0] },
+        set: { email, displayName: decoded.name ?? email.split('@')[0], lastActiveAt: now },
       });
 
     // Check explicit admin_roles table

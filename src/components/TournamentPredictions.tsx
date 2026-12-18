@@ -1,6 +1,6 @@
 import { Check, Clock, Lock, Save, Trophy } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { apiRequest } from '../lib/api.ts';
+import { apiRequest, trackAnalyticsEvent } from '../lib/api.ts';
 import {
   formatCountdown,
   PREDICTION_CATEGORY_META,
@@ -35,6 +35,14 @@ export function TournamentPredictions({
   const [savedToast, setSavedToast] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [countdown, setCountdown] = useState(() => formatCountdown(predictionLockAt));
+
+  useEffect(() => {
+    trackAnalyticsEvent({
+      eventType: 'predictions_open',
+      path: `/room/${roomCode}/predictions`,
+      roomCode,
+    });
+  }, [roomCode]);
 
   useEffect(() => {
     const timer = setInterval(() => {

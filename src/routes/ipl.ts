@@ -104,13 +104,14 @@ router.get('/teams/:code', async (req, res) => {
   }
 });
 
-// GET /api/ipl/players - Searchable & filterable player directory
+// GET /api/ipl/players - Searchable & filterable player directory (separates Active 2027 vs Historical/Retired)
 router.get('/players', async (req, res) => {
   try {
     const search = (req.query.q as string | undefined)?.trim() ?? '';
     const teamFilter = (req.query.team as string | undefined)?.toUpperCase().trim() ?? '';
     const roleFilter = (req.query.role as string | undefined)?.trim() ?? '';
     const originFilter = (req.query.origin as string | undefined)?.toLowerCase().trim() ?? '';
+    const scope = (req.query.scope as string | undefined)?.toLowerCase().trim() ?? 'all';
 
     const conditions = [];
     if (search) {
@@ -141,6 +142,7 @@ router.get('/players', async (req, res) => {
         isViceCaptain: teamSquads.isViceCaptain,
         isWicketkeeper: teamSquads.isWicketkeeper,
         imageUrl: players.imageUrl,
+        bio: players.bio,
         sourceUrl: players.sourceUrl,
         verifiedAt: players.verifiedAt,
       })
@@ -150,16 +152,39 @@ router.get('/players', async (req, res) => {
         and(eq(teamSquads.playerId, players.id), eq(teamSquads.season, 2027)),
       );
 
-    let rows =
+    const allMatched =
       conditions.length > 0
         ? await baseQuery.where(and(...conditions)).orderBy(asc(players.name))
         : await baseQuery.orderBy(asc(players.name));
+
+    let activeCount = 0;
+    let retiredCount = 0;
+    const withStatus = allMatched.map((r) => {
+      const isActive2027 = r.teamCode !== null;
+      if (isActive2027) activeCount += 1;
+      else retiredCount += 1;
+      return { ...r, isActive2027 };
+    });
+
+    let rows = withStatus;
+    if (scope === 'active') {
+      rows = rows.filter((r) => r.isActive2027);
+    } else if (scope === 'retired' || scope === 'historical') {
+      rows = rows.filter((r) => !r.isActive2027);
+    }
 
     if (teamFilter && teamFilter !== 'ALL') {
       rows = rows.filter((r) => r.teamCode === teamFilter);
     }
 
-    res.json({ players: rows });
+    res.json({
+      players: rows,
+      counts: {
+        active: activeCount,
+        retired: retiredCount,
+        total: withStatus.length,
+      },
+    });
   } catch (error) {
     console.error('Error fetching players:', error);
     res.status(500).json({ error: 'Failed to load player directory.' });
@@ -226,6 +251,7 @@ router.get('/players/:slug', async (req, res) => {
 
     res.json({
       player,
+      isActive2027: Boolean(squad2027),
       squad2027: squad2027 ?? null,
       currentTeam,
       careerStats: careerStats ?? null,

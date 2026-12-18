@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
+import { ExploreIplHub, type ExploreTabKey } from './components/ExploreIplHub.tsx';
 import { FeedbackPage } from './components/FeedbackPage.tsx';
 import { HomePage } from './components/HomePage.tsx';
 import { JoinInvitePage } from './components/JoinInvitePage.tsx';
-import { PlayersExplorer } from './components/PlayersExplorer.tsx';
+import { MyDugoutHub } from './components/MyDugoutHub.tsx';
 import { PlayingXiBuilder } from './components/PlayingXiBuilder.tsx';
+import { ProfilePage } from './components/ProfilePage.tsx';
 import { CreateRoomModal, JoinRoomModal } from './components/RoomModals.tsx';
 import { RoomWorkspace } from './components/RoomWorkspace.tsx';
 import { SiteHeader } from './components/SiteHeader.tsx';
-import { StatsExplorer } from './components/StatsExplorer.tsx';
-import { TeamsExplorer } from './components/TeamsExplorer.tsx';
 import { apiRequest, normalizeRoomCodeInput, trackAnalyticsEvent } from './lib/api.ts';
 import type { RoomInfo, RoomMemberInfo } from './types/ipl.ts';
 
@@ -36,6 +36,7 @@ function getInitialRoute(): string {
 export default function App() {
   const [path, setPath] = useState(getInitialRoute);
   const [activeRoom, setActiveRoom] = useState<RoomInfo | null>(null);
+  const [activeMember, setActiveMember] = useState<RoomMemberInfo | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
   const [joinPrefillCode, setJoinPrefillCode] = useState('');
@@ -70,6 +71,7 @@ export default function App() {
     apiRequest<{ room: RoomInfo | null; member: RoomMemberInfo | null }>('/api/rooms/session')
       .then((res) => {
         if (res.room) setActiveRoom(res.room);
+        if (res.member) setActiveMember(res.member);
       })
       .catch(() => {});
   }, []);
@@ -87,8 +89,9 @@ export default function App() {
     });
   }, [path]);
 
-  const handleRoomEntered = (room: RoomInfo, _member: RoomMemberInfo) => {
+  const handleRoomEntered = (room: RoomInfo, member: RoomMemberInfo) => {
     setActiveRoom(room);
+    setActiveMember(member);
     navigate(`/room/${room.code}`);
   };
 
@@ -135,6 +138,25 @@ export default function App() {
   const activeLiveRoomCode =
     activeRoom && activeRoom.status !== 'closed' ? activeRoom.code : null;
 
+  const exploreTab: ExploreTabKey | null =
+    path === '/explore' || path === '/teams' || Boolean(teamMatch)
+      ? 'teams'
+      : path === '/players' || Boolean(playerMatch)
+        ? 'players'
+        : path === '/stats'
+          ? 'stats'
+          : path === '/seasons'
+            ? 'seasons'
+            : null;
+
+  const isKnownSubRoute =
+    Boolean(exploreTab) ||
+    path === '/dugout' ||
+    path === '/profile' ||
+    path === '/xi-builder' ||
+    path === '/feedback' ||
+    Boolean(joinMatch);
+
   return (
     <div className="min-h-screen bg-[#080F1D] text-[#F8FAFC]">
       <SiteHeader
@@ -156,23 +178,45 @@ export default function App() {
         />
       ) : (
         <main className="mx-auto max-w-[1320px] px-4 py-8 sm:px-6 lg:px-8">
-          {(path === '/teams' || teamMatch) && (
-            <TeamsExplorer
+          {exploreTab && (
+            <ExploreIplHub
+              activeTab={exploreTab}
               selectedTeamCode={teamMatch ? teamMatch[1].toUpperCase() : null}
-              onSelectTeam={(code) => navigate(code ? `/teams/${code}` : '/teams')}
-              onSelectPlayer={(slug) => navigate(`/players/${slug}`)}
-            />
-          )}
-
-          {(path === '/players' || playerMatch) && (
-            <PlayersExplorer
               selectedPlayerSlug={playerMatch ? playerMatch[1] : null}
+              onChangeTab={(tab) => {
+                if (tab === 'teams') navigate('/teams');
+                else if (tab === 'players') navigate('/players');
+                else if (tab === 'stats') navigate('/stats');
+                else navigate('/seasons');
+              }}
+              onSelectTeam={(code) => navigate(code ? `/teams/${code}` : '/teams')}
               onSelectPlayer={(slug) => navigate(slug ? `/players/${slug}` : '/players')}
             />
           )}
 
-          {path === '/stats' && (
-            <StatsExplorer onSelectPlayer={(slug) => navigate(`/players/${slug}`)} />
+          {path === '/dugout' && (
+            <MyDugoutHub
+              activeRoom={activeRoom}
+              onOpenCreateRoom={() => setCreateOpen(true)}
+              onOpenJoinRoom={() => {
+                setJoinPrefillCode('');
+                setJoinOpen(true);
+              }}
+              onNavigate={navigate}
+            />
+          )}
+
+          {path === '/profile' && (
+            <ProfilePage
+              activeRoom={activeRoom}
+              activeMember={activeMember}
+              onNavigate={navigate}
+              onOpenCreateRoom={() => setCreateOpen(true)}
+              onOpenJoinRoom={() => {
+                setJoinPrefillCode('');
+                setJoinOpen(true);
+              }}
+            />
           )}
 
           {path === '/xi-builder' && (
@@ -197,28 +241,21 @@ export default function App() {
             />
           )}
 
-          {path !== '/teams' &&
-            !teamMatch &&
-            path !== '/players' &&
-            !playerMatch &&
-            path !== '/stats' &&
-            path !== '/xi-builder' &&
-            path !== '/feedback' &&
-            !joinMatch && (
-              <div className="mx-auto max-w-md py-16 text-center space-y-4">
-                <h1 className="font-display text-2xl font-bold text-[#F8FAFC]">Page Not Found</h1>
-                <p className="text-sm text-[#A3B3C9]">
-                  The page you requested does not exist.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => navigate('/')}
-                  className="rounded-lg bg-[#FFC928] px-5 py-2.5 text-sm font-semibold text-[#080F1D] cursor-pointer"
-                >
-                  Return Home
-                </button>
-              </div>
-            )}
+          {!isKnownSubRoute && (
+            <div className="mx-auto max-w-md py-16 text-center space-y-4">
+              <h1 className="font-display text-2xl font-bold text-[#F8FAFC]">Page Not Found</h1>
+              <p className="text-sm text-[#A3B3C9]">
+                The page you requested does not exist.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate('/')}
+                className="rounded-lg bg-[#FFC928] px-5 py-2.5 text-sm font-semibold text-[#080F1D] cursor-pointer"
+              >
+                Return Home
+              </button>
+            </div>
+          )}
         </main>
       )}
 

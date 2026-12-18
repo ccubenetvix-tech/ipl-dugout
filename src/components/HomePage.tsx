@@ -1,17 +1,14 @@
 import {
   ArrowRight,
-  Award,
   BarChart3,
   ClipboardList,
-  Lock,
-  ShieldCheck,
+  History,
+  Shield,
   Trophy,
+  UserCheck,
   Users,
+  Video,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { apiRequest } from '../lib/api.ts';
-import { PREDICTION_CATEGORY_META, statValue, type IplPlayerSummary, type IplTeam } from '../types/ipl.ts';
-import { TeamCrest } from './TeamCrest.tsx';
 
 interface HomePageProps {
   activeRoomCode?: string | null;
@@ -20,59 +17,101 @@ interface HomePageProps {
   onNavigate: (path: string) => void;
 }
 
+const HERO_IMAGE = '/src/assets/images/hero_cricket_stadium_1797530612279.jpg';
+const MEET_IMAGE = '/src/assets/images/dugout_strategy_pavilion_1797530612027.jpg';
+const XI_IMAGE = '/src/assets/images/t20_match_equipment_1797530611896.jpg';
+const PREDICT_IMAGE = '/src/assets/images/championship_trophy_obsidian_1797530613000.jpg';
+const ARCHIVE_IMAGE = '/src/assets/images/dugout_stadium_backdrop_1797617861027.jpg';
+
 export function HomePage({
   activeRoomCode,
   onOpenCreateRoom,
   onOpenJoinRoom,
   onNavigate,
 }: HomePageProps) {
-  const [teams, setTeams] = useState<IplTeam[]>([]);
-  const [featuredPlayers, setFeaturedPlayers] = useState<IplPlayerSummary[]>([]);
+  const features = [
+    {
+      title: 'Live Meet & Chat',
+      description:
+        'Hop into a private audio and video room with tab sharing, real-time chat, and voice notes for up to 10 friends.',
+      image: MEET_IMAGE,
+      alt: 'Modern illuminated cricket dugout pavilion overlooking a night pitch',
+      icon: Video,
+      accent: 'text-[#20D9FF]',
+      action: () => (activeRoomCode ? onNavigate(`/room/${activeRoomCode}`) : onOpenCreateRoom()),
+      cta: activeRoomCode ? 'Open Meet' : 'Start a room',
+    },
+    {
+      title: 'Playing XI Builder',
+      description:
+        'Draft 11 starters plus an Impact Player from verified 2027 squads with overseas cap and role balance checks.',
+      image: XI_IMAGE,
+      alt: 'White leather cricket ball and willow bat under stadium floodlights',
+      icon: ClipboardList,
+      accent: 'text-[#20D9FF]',
+      action: () => onNavigate(activeRoomCode ? `/room/${activeRoomCode}` : '/xi-builder'),
+      cta: 'Build XI',
+    },
+    {
+      title: 'Predictions & Standings',
+      description:
+        'Lock 12 IPL 2027 season picks before the server deadline and track your friend group standings all tournament.',
+      image: PREDICT_IMAGE,
+      alt: 'Championship cricket trophy resting on dark obsidian stone',
+      icon: Trophy,
+      accent: 'text-[#FFC928]',
+      action: () => (activeRoomCode ? onNavigate(`/room/${activeRoomCode}`) : onOpenCreateRoom()),
+      cta: 'Make picks',
+    },
+  ];
 
-  useEffect(() => {
-    apiRequest<{ teams: IplTeam[] }>('/api/ipl/teams')
-      .then((res) => setTeams(res.teams))
-      .catch(() => {});
-    apiRequest<{ players: IplPlayerSummary[] }>('/api/ipl/players')
-      .then((res) => setFeaturedPlayers(res.players.slice(0, 6)))
-      .catch(() => {});
-  }, []);
+  const archiveLinks = [
+    { label: 'Teams', path: '/teams', icon: Shield },
+    { label: 'Active Players', path: '/players', icon: UserCheck },
+    { label: 'Historical & Retired', path: '/players?scope=retired', icon: Users },
+    { label: 'Statistics', path: '/stats', icon: BarChart3 },
+    { label: 'Seasons', path: '/seasons', icon: History },
+  ];
 
   return (
-    <div className="space-y-20 pb-16">
-      {/* HERO SECTION */}
-      <section className="relative overflow-hidden border-b border-[#23314F]">
+    <div className="pb-16 bg-[#080F1D]">
+      {/* SEAMLESS FULL-BLEED HERO — melts into #080F1D with zero horizontal divider */}
+      <section className="relative overflow-hidden bg-[#080F1D]">
         <img
-          src="/src/assets/images/hero_cricket_stadium_1797530612279.jpg"
+          src={HERO_IMAGE}
           alt="Illuminated IPL cricket stadium under night floodlights"
           referrerPolicy="no-referrer"
-          className="absolute inset-0 h-full w-full object-cover object-center opacity-45"
+          className="absolute inset-0 h-full w-full object-cover object-center opacity-55"
         />
         <div
-          className="absolute inset-0 bg-gradient-to-r from-[#080F1D] via-[#080F1D]/85 to-[#080F1D]/60"
+          className="absolute inset-0 bg-gradient-to-r from-[#080F1D] via-[#080F1D]/78 to-[#080F1D]/30"
+          aria-hidden="true"
+        />
+        <div
+          className="absolute inset-0 bg-gradient-to-b from-[#080F1D]/60 via-transparent to-[#080F1D]"
           aria-hidden="true"
         />
 
-        <div className="relative z-10 mx-auto max-w-[1320px] px-4 py-20 sm:px-6 sm:py-28 lg:px-8">
+        <div className="relative z-10 mx-auto max-w-[1320px] px-4 pt-24 pb-20 sm:px-6 sm:pt-32 sm:pb-28 lg:px-8 lg:pt-36 lg:pb-32">
           <div className="max-w-2xl">
-            <div className="text-xs font-semibold tracking-wider text-[#20D9FF]">
-              WICKETVERSE · IPL 2027 Strategy &amp; Prediction Rooms
-            </div>
-            <h1 className="mt-3 font-display text-4xl font-extrabold tracking-tight text-[#F8FAFC] sm:text-5xl lg:text-6xl text-balance">
-              Your Room. Your XI. Your Predictions.
+            <p className="text-xs font-semibold tracking-[0.18em] text-[#20D9FF]">
+              WICKETVERSE · IPL 2027
+            </p>
+            <h1 className="mt-4 font-display text-4xl font-extrabold leading-[1.08] tracking-tight text-[#F8FAFC] sm:text-5xl lg:text-6xl text-balance">
+              Your Private IPL Dugout.
             </h1>
-            <p className="mt-5 text-base leading-relaxed text-[#A3B3C9] sm:text-lg max-w-xl">
-              Launch a private room with up to 10 friends, scout one centralized IPL database from 2008 onwards, design tactical Playing XIs on an interactive pitch, and lock 12 tournament predictions.
+            <p className="mt-5 max-w-xl text-base leading-relaxed text-[#CBD5E1] sm:text-lg">
+              Bring up to 10 friends together for live audio and video calls, tactical Playing XIs, and season-long IPL 2027 predictions.
             </p>
 
-            <div className="mt-8 flex flex-wrap items-center gap-3.5">
+            <div className="mt-9 flex flex-wrap items-center gap-3.5">
               {activeRoomCode ? (
                 <button
                   type="button"
                   onClick={() => onNavigate(`/room/${activeRoomCode}`)}
                   className="inline-flex items-center gap-2 rounded-lg bg-[#FFC928] px-6 py-3 text-sm font-bold text-[#080F1D] hover:bg-[#ffd552] transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  Enter Room {activeRoomCode}
+                  Open Dugout ({activeRoomCode})
                   <ArrowRight className="w-4 h-4" />
                 </button>
               ) : (
@@ -81,7 +120,7 @@ export function HomePage({
                   onClick={onOpenCreateRoom}
                   className="inline-flex items-center gap-2 rounded-lg bg-[#FFC928] px-6 py-3 text-sm font-bold text-[#080F1D] hover:bg-[#ffd552] transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  Create a Room
+                  Create a Dugout
                   <ArrowRight className="w-4 h-4" />
                 </button>
               )}
@@ -89,362 +128,158 @@ export function HomePage({
               <button
                 type="button"
                 onClick={onOpenJoinRoom}
-                className="inline-flex items-center gap-2 rounded-lg border border-[#23314F] bg-[#111D32]/90 px-5 py-3 text-sm font-semibold text-[#F8FAFC] hover:border-[#20D9FF] transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-2 rounded-lg border border-[#32466B] bg-[#0F1B30]/85 px-5 py-3 text-sm font-semibold text-[#F8FAFC] backdrop-blur-xs hover:border-[#20D9FF] transition-colors cursor-pointer whitespace-nowrap"
               >
-                Join Room
+                Join with Room ID
               </button>
 
               <button
                 type="button"
-                onClick={() => onNavigate('/teams')}
-                className="px-3 py-2 text-sm font-medium text-[#20D9FF] hover:underline cursor-pointer whitespace-nowrap"
+                onClick={() => onNavigate('/explore')}
+                className="px-3 py-2 text-sm font-medium text-[#20D9FF] hover:text-[#7CEBFF] transition-colors cursor-pointer whitespace-nowrap"
               >
-                Explore Teams
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigate('/players')}
-                className="px-3 py-2 text-sm font-medium text-[#A3B3C9] hover:text-[#F8FAFC] hover:underline cursor-pointer whitespace-nowrap"
-              >
-                Explore Players
-              </button>
-            </div>
-          </div>
-
-          {/* Grounded Platform Specs Strip */}
-          <div className="mt-14 grid grid-cols-2 gap-4 border-t border-[#23314F]/80 pt-8 sm:grid-cols-4">
-            {[
-              ['10 Franchises', 'Centralized 2027 squads & staff'],
-              ['Up to 10 Members', 'Transaction-enforced room capacity'],
-              ['11 + 1 Impact', 'Tactical pitch Playing XI Builder'],
-              ['12 Predictions', 'Server-locked before tournament start'],
-            ].map(([title, sub]) => (
-              <div key={title}>
-                <div className="font-display text-lg font-bold text-[#F8FAFC]">{title}</div>
-                <div className="mt-0.5 text-xs text-[#A3B3C9]">{sub}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* EXPLORE IPL TEAMS */}
-      <section className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8 space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h2 className="font-display text-2xl font-bold text-[#F8FAFC] sm:text-3xl">
-              Explore All 10 IPL Franchises
-            </h2>
-            <p className="mt-1 text-sm text-[#A3B3C9]">
-              Every room reads from one centralized, verified IPL database covering captains, coaches, and 2027 squads.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('/teams')}
-            className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#20D9FF] hover:underline cursor-pointer"
-          >
-            View all teams <ArrowRight className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          {teams.map((t) => (
-            <button
-              key={t.code}
-              type="button"
-              onClick={() => onNavigate(`/teams/${t.code}`)}
-              className="group rounded-xl border border-[#23314F] bg-[#111D32] p-4 text-left hover:border-[#20D9FF] transition-colors cursor-pointer"
-            >
-              <div className="flex items-center gap-3">
-                <TeamCrest
-                  code={t.code}
-                  primaryColor={t.primaryColor}
-                  secondaryColor={t.secondaryColor}
-                  size="sm"
-                />
-                <div className="min-w-0">
-                  <div className="font-mono text-xs font-bold text-[#20D9FF]">{t.code}</div>
-                  <div className="font-display text-sm font-bold text-[#F8FAFC] truncate group-hover:text-[#20D9FF]">
-                    {t.name}
-                  </div>
-                </div>
-              </div>
-              <div className="mt-3 border-t border-[#23314F] pt-2.5 text-xs text-[#A3B3C9] space-y-0.5">
-                <div className="truncate">Capt: {statValue(t.captain)}</div>
-                <div className="truncate">Coach: {statValue(t.headCoach)}</div>
-              </div>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {/* EXPLORE PLAYERS & IPL STATISTICS */}
-      <section className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8 grid grid-cols-1 gap-8 lg:grid-cols-12 items-stretch">
-        <div className="lg:col-span-7 rounded-2xl border border-[#23314F] bg-[#111D32] p-6 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between gap-4">
-              <h2 className="font-display text-2xl font-bold text-[#F8FAFC]">
-                Explore Players & Career Profiles
-              </h2>
-              <button
-                type="button"
-                onClick={() => onNavigate('/players')}
-                className="text-xs font-semibold text-[#20D9FF] hover:underline cursor-pointer shrink-0"
-              >
-                Full Directory →
-              </button>
-            </div>
-            <p className="mt-1 text-sm text-[#A3B3C9]">
-              Filter by franchise, role, or Indian/Overseas status. Unknown records show Not available, never zero.
-            </p>
-
-            <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {featuredPlayers.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => onNavigate(`/players/${p.slug}`)}
-                  className="flex items-center justify-between rounded-xl border border-[#23314F] bg-[#080F1D] p-3.5 text-left hover:border-[#168BFF] cursor-pointer"
-                >
-                  <div>
-                    <div className="text-sm font-semibold text-[#F8FAFC]">{p.name}</div>
-                    <div className="mt-0.5 text-xs text-[#A3B3C9]">
-                      {p.role} · {p.isOverseas ? p.country : 'India'}
-                    </div>
-                  </div>
-                  <span className="font-mono text-xs font-semibold text-[#20D9FF]">
-                    {p.teamCode || 'IPL'}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="mt-6 flex items-center gap-2 text-xs text-[#22C55E]">
-            <ShieldCheck className="w-4 h-4" />
-            <span>Every published stat includes official source URL & verification date.</span>
-          </div>
-        </div>
-
-        <div className="lg:col-span-5 relative overflow-hidden rounded-2xl border border-[#23314F] bg-[#111D32] flex flex-col justify-end min-h-[320px]">
-          <img
-            src="/src/assets/images/t20_match_equipment_1797530611896.jpg"
-            alt="T20 cricket ball and willow bat on match pitch"
-            referrerPolicy="no-referrer"
-            className="absolute inset-0 h-full w-full object-cover opacity-50"
-          />
-          <div
-            className="absolute inset-0 bg-gradient-to-t from-[#080F1D] via-[#080F1D]/70 to-transparent"
-            aria-hidden="true"
-          />
-          <div className="relative z-10 p-6">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FFC928]">
-              <BarChart3 className="w-4 h-4" />
-              2008 – 2027 Archive
-            </div>
-            <h2 className="mt-1.5 font-display text-2xl font-bold text-[#F8FAFC]">
-              IPL Statistics Explorer
-            </h2>
-            <p className="mt-1.5 text-sm text-[#A3B3C9]">
-              Compare Orange Cap, Purple Cap, Most Sixes, Most Fours, and season-by-season batting & bowling leaderboards.
-            </p>
-            <button
-              type="button"
-              onClick={() => onNavigate('/stats')}
-              className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#168BFF] px-4 py-2 text-xs font-semibold text-[#F8FAFC] hover:bg-[#3199ff] cursor-pointer"
-            >
-              Open IPL Statistics <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* PLAYING XI BUILDER & TOURNAMENT PREDICTIONS */}
-      <section className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8 grid grid-cols-1 gap-8 lg:grid-cols-2 items-stretch">
-        <div className="rounded-2xl border border-[#23314F] bg-[#111D32] overflow-hidden flex flex-col">
-          <div className="relative h-52">
-            <img
-              src="/src/assets/images/dugout_strategy_pavilion_1797530612027.jpg"
-              alt="Modern tactical cricket dugout overlooking illuminated pitch"
-              referrerPolicy="no-referrer"
-              className="h-full w-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#111D32] via-transparent to-transparent" />
-          </div>
-          <div className="p-6 flex-1 flex flex-col justify-between">
-            <div>
-              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#20D9FF]">
-                <ClipboardList className="w-4 h-4" />
-                Visual Cricket Pitch
-              </div>
-              <h2 className="mt-1.5 font-display text-2xl font-bold text-[#F8FAFC]">
-                Playing XI Builder
-              </h2>
-              <p className="mt-2 text-sm text-[#A3B3C9]">
-                Pick 11 starters plus 1 Impact Player from any franchise&apos;s 2027 squad. Enforces the 4-overseas cap, Captain & Vice-Captain rules, wicketkeeper checks, and private-until-shared lineups.
-              </p>
-            </div>
-            <div className="mt-5">
-              <button
-                type="button"
-                onClick={() => onNavigate(activeRoomCode ? `/room/${activeRoomCode}` : '/xi-builder')}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#FFC928] px-4 py-2.5 text-xs font-bold text-[#080F1D] hover:bg-[#ffd552] cursor-pointer"
-              >
-                Launch XI Builder <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-[#23314F] bg-[#111D32] overflow-hidden flex flex-col">
-          <div className="relative h-52">
-            <img
-              src="/src/assets/images/championship_trophy_obsidian_1797530613000.jpg"
-              alt="Gold championship cricket trophy on obsidian pedestal"
-              referrerPolicy="no-referrer"
-              className="h-full w-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#111D32] via-transparent to-transparent" />
-          </div>
-          <div className="p-6 flex-1 flex flex-col justify-between">
-            <div>
-              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FFC928]">
-                <Trophy className="w-4 h-4" />
-                12 Prediction Categories
-              </div>
-              <h2 className="mt-1.5 font-display text-2xl font-bold text-[#F8FAFC]">
-                Tournament Predictions
-              </h2>
-              <p className="mt-2 text-sm text-[#A3B3C9]">
-                Predict {PREDICTION_CATEGORY_META.slice(0, 6).map((c) => c.title).join(', ')}, and 6 more season milestones before the server-enforced IPL 2027 lock.
-              </p>
-            </div>
-            <div className="mt-5 flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={activeRoomCode ? () => onNavigate(`/room/${activeRoomCode}`) : onOpenCreateRoom}
-                className="inline-flex items-center gap-2 rounded-lg border border-[#23314F] bg-[#192A43] px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#20D9FF] cursor-pointer"
-              >
-                <Lock className="w-3.5 h-3.5 text-[#20D9FF]" />
-                {activeRoomCode ? 'Open Room Predictions' : 'Create Room to Predict'}
+                Explore IPL
               </button>
             </div>
           </div>
         </div>
       </section>
 
-      {/* HOW IT WORKS */}
-      <section className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8 space-y-6">
-        <div>
-          <h2 className="font-display text-2xl font-bold text-[#F8FAFC] sm:text-3xl">
-            How WICKETVERSE Works
+      {/* CORE DUGOUT EXPERIENCES — Editorial Photography Cards */}
+      <section className="mx-auto max-w-[1320px] px-4 pt-6 sm:px-6 lg:px-8 lg:pt-10 space-y-8">
+        <div className="max-w-xl">
+          <h2 className="font-display text-2xl font-bold tracking-tight text-[#F8FAFC] sm:text-3xl text-balance">
+            Inside your private Dugout
           </h2>
-          <p className="mt-1 text-sm text-[#A3B3C9]">
-            Built for friend groups coordinating outside over Google Meet or phone calls.
+          <p className="mt-2 text-sm leading-relaxed text-[#A3B3C9] sm:text-base">
+            One quiet space for matchday banter, squad planning, and friendly bragging rights.
           </p>
         </div>
 
         <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
-          {[
-            {
-              step: '01. Create or Join a Room',
-              icon: Users,
-              body: 'Generate a unique 8-character Room ID like IPL7X92K and share it on WhatsApp or Telegram. Each room holds up to 10 active members.',
-            },
-            {
-              step: '02. Scout Centralized IPL Data',
-              icon: ShieldCheck,
-              body: 'Browse verified squads, coaches, and historical stats from 2008 onwards. All rooms share one read-only IPL database.',
-            },
-            {
-              step: '03. Build XIs & Lock Predictions',
-              icon: Award,
-              body: 'Save private Playing XIs on the visual cricket pitch, share lineups when ready, and submit 12 tournament predictions before lock.',
-            },
-          ].map((item) => {
-            const Icon = item.icon;
+          {features.map((feature) => {
+            const Icon = feature.icon;
             return (
-              <div
-                key={item.step}
-                className="rounded-xl border border-[#23314F] bg-[#111D32] p-6"
+              <button
+                key={feature.title}
+                type="button"
+                onClick={feature.action}
+                className="group flex flex-col overflow-hidden rounded-2xl border border-[#1E2E4A] bg-[#0D1729] text-left transition-colors hover:border-[#20D9FF]/50 cursor-pointer"
               >
-                <Icon className="w-5 h-5 text-[#20D9FF]" />
-                <h3 className="mt-3 font-display text-lg font-bold text-[#F8FAFC]">{item.step}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-[#A3B3C9]">{item.body}</p>
-              </div>
+                <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#0A1324]">
+                  <img
+                    src={feature.image}
+                    alt={feature.alt}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.04]"
+                  />
+                  <div
+                    className="absolute inset-0 bg-gradient-to-t from-[#0D1729] via-[#0D1729]/25 to-transparent"
+                    aria-hidden="true"
+                  />
+                </div>
+
+                <div className="flex flex-1 flex-col justify-between p-6 pt-4">
+                  <div>
+                    <div className="flex items-center gap-2.5">
+                      <Icon className={`h-4 w-4 shrink-0 ${feature.accent}`} />
+                      <h3 className="font-display text-lg font-bold text-[#F8FAFC]">
+                        {feature.title}
+                      </h3>
+                    </div>
+                    <p className="mt-2.5 text-sm leading-relaxed text-[#A3B3C9]">
+                      {feature.description}
+                    </p>
+                  </div>
+
+                  <div className="mt-5 inline-flex items-center gap-1.5 text-xs font-semibold text-[#20D9FF] group-hover:text-[#7CEBFF]">
+                    {feature.cta}
+                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                  </div>
+                </div>
+              </button>
             );
           })}
         </div>
       </section>
 
-      {/* ABOUT SECTION */}
-      <section className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8">
-        <div className="rounded-2xl border border-[#23314F] bg-[#111D32] p-6 sm:p-8 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="max-w-2xl space-y-2">
-            <div className="text-xs font-semibold tracking-wider text-[#20D9FF]">
-              ABOUT WICKETVERSE
+      {/* ATMOSPHERIC IPL ARCHIVE BANNER */}
+      <section className="mx-auto mt-16 max-w-[1320px] px-4 sm:px-6 lg:px-8 lg:mt-20">
+        <div className="relative overflow-hidden rounded-2xl border border-[#1E2E4A] bg-[#0B1528]">
+          <img
+            src={ARCHIVE_IMAGE}
+            alt="Floodlit stadium pitch framed by a glass-walled player dugout"
+            referrerPolicy="no-referrer"
+            className="absolute inset-0 h-full w-full object-cover object-center opacity-35"
+          />
+          <div
+            className="absolute inset-0 bg-gradient-to-r from-[#080F1D]/95 via-[#0B1528]/88 to-[#080F1D]/82"
+            aria-hidden="true"
+          />
+
+          <div className="relative z-10 flex flex-col gap-8 p-7 sm:p-10 lg:flex-row lg:items-center lg:justify-between">
+            <div className="max-w-xl">
+              <p className="text-xs font-semibold tracking-[0.16em] text-[#FFC928]">
+                2008 – 2027 ARCHIVE
+              </p>
+              <h2 className="mt-2.5 font-display text-2xl font-bold tracking-tight text-[#F8FAFC] sm:text-3xl text-balance">
+                Explore the complete IPL archive
+              </h2>
+              <p className="mt-2.5 text-sm leading-relaxed text-[#CBD5E1]">
+                Browse all 10 active 2027 franchise squads, dedicated historical and retired player profiles, career leaderboards, and every IPL final since 2008.
+              </p>
             </div>
-            <h2 className="font-display text-xl font-bold text-[#F8FAFC] sm:text-2xl">
-              Built for Collaborative IPL Strategy
-            </h2>
-            <p className="text-sm leading-relaxed text-[#A3B3C9]">
-              WICKETVERSE brings verified IPL history from 2008 onwards, confirmed 2027 squads, tactical Playing XI planning, real-time room chat with voice notes, and tournament predictions into one dedicated friend-group strategy hub.
-            </p>
-          </div>
-          <div className="rounded-xl border border-[#23314F] bg-[#080F1D] px-5 py-4 text-xs space-y-1 shrink-0">
-            <div className="font-semibold text-[#F8FAFC]">WICKETVERSE</div>
-            <div className="text-[#A3B3C9]">Developed by Sai Vivek</div>
+
+            <div className="flex flex-wrap gap-2.5 lg:max-w-md lg:justify-end">
+              {archiveLinks.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.path}
+                    type="button"
+                    onClick={() => onNavigate(item.path)}
+                    className="inline-flex items-center gap-2 rounded-lg border border-[#2B3E61] bg-[#080F1D]/85 px-4 py-2.5 text-xs font-semibold text-[#F8FAFC] backdrop-blur-xs hover:border-[#20D9FF] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Icon className="h-3.5 w-3.5 text-[#20D9FF]" />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </section>
 
-      {/* FOOTER */}
-      <footer className="mx-auto max-w-[1320px] border-t border-[#23314F] px-4 pt-10 sm:px-6 lg:px-8">
-        <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
-              <span className="font-display text-base font-bold text-[#F8FAFC]">WICKETVERSE</span>
-            </div>
-            <p className="text-xs text-[#A3B3C9]">
-              Privacy Notice: Platform analytics measure aggregate traffic and referral sources without storing raw IP addresses.
-            </p>
-            <p className="text-xs text-[#A3B3C9]/85">
-              Developed by Sai Vivek
+      {/* MINIMAL FOOTER */}
+      <footer className="mx-auto mt-16 max-w-[1320px] border-t border-[#162238] px-4 pt-8 sm:px-6 lg:px-8">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1">
+            <div className="font-display text-sm font-bold text-[#F8FAFC]">WICKETVERSE</div>
+            <p className="text-xs text-[#94A3B8]">
+              Privacy-first aggregate analytics · Developed by Sai Vivek
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-5 text-xs text-[#A3B3C9]">
+          <div className="flex flex-wrap items-center gap-5 text-xs text-[#94A3B8]">
             <a
-              href="/teams"
+              href="/explore"
               onClick={(e) => {
                 e.preventDefault();
-                onNavigate('/teams');
+                onNavigate('/explore');
               }}
-              className="hover:text-[#F8FAFC]"
+              className="hover:text-[#F8FAFC] transition-colors"
             >
-              Teams
+              Explore IPL
             </a>
             <a
-              href="/players"
+              href="/xi-builder"
               onClick={(e) => {
                 e.preventDefault();
-                onNavigate('/players');
+                onNavigate(activeRoomCode ? `/room/${activeRoomCode}` : '/xi-builder');
               }}
-              className="hover:text-[#F8FAFC]"
+              className="hover:text-[#F8FAFC] transition-colors"
             >
-              Players
-            </a>
-            <a
-              href="/stats"
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigate('/stats');
-              }}
-              className="hover:text-[#F8FAFC]"
-            >
-              Statistics
+              XI Builder
             </a>
             <a
               href="/feedback"
@@ -452,9 +287,19 @@ export function HomePage({
                 e.preventDefault();
                 onNavigate('/feedback');
               }}
-              className="hover:text-[#F8FAFC]"
+              className="hover:text-[#F8FAFC] transition-colors"
             >
               Feedback
+            </a>
+            <a
+              href="/profile"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/profile');
+              }}
+              className="hover:text-[#F8FAFC] transition-colors"
+            >
+              Profile
             </a>
           </div>
         </div>

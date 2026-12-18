@@ -16,19 +16,32 @@ const FEATURE_OPTIONS = [
   'Room Leaderboard & Presence',
 ];
 
+const CATEGORY_OPTIONS = [
+  { value: 'general', label: 'General Feedback' },
+  { value: 'meet', label: 'Meet & Audio / Video' },
+  { value: 'chat', label: 'Room Chat & Voice Notes' },
+  { value: 'playing_xi', label: 'Playing XI Builder' },
+  { value: 'predictions', label: 'Tournament Predictions' },
+  { value: 'explore', label: 'Teams, Players & Stats' },
+  { value: 'bug', label: 'Bug Report' },
+];
+
 export function FeedbackPage({ activeRoomCode, onNavigateHome }: FeedbackPageProps) {
+  const [category, setCategory] = useState('general');
   const [experienceRating, setExperienceRating] = useState(5);
   const [easeOfUseRating, setEaseOfUseRating] = useState(5);
   const [likedFeature, setLikedFeature] = useState(FEATURE_OPTIONS[1]);
   const [improveSuggestion, setImproveSuggestion] = useState('');
   const [wouldUseAgain, setWouldUseAgain] = useState<'Yes' | 'Maybe' | 'No'>('Yes');
   const [additionalNotes, setAdditionalNotes] = useState('');
+  const [submissionKey] = useState(() => `fb_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
     setSubmitting(true);
     try {
@@ -36,12 +49,14 @@ export function FeedbackPage({ activeRoomCode, onNavigateHome }: FeedbackPagePro
         method: 'POST',
         body: JSON.stringify({
           roomCode: activeRoomCode || null,
+          category,
           experienceRating,
           easeOfUseRating,
           likedFeature,
           improveSuggestion,
           wouldUseAgain,
           additionalNotes,
+          submissionKey,
         }),
       });
       setSubmitted(true);
@@ -63,7 +78,7 @@ export function FeedbackPage({ activeRoomCode, onNavigateHome }: FeedbackPagePro
             Thank You for Your Feedback
           </h1>
           <p className="mt-2 text-sm text-[#A3B3C9]">
-            Your responses have been recorded to help refine WICKETVERSE ahead of the tournament.
+            Your responses have been saved to help refine WICKETVERSE ahead of the tournament.
           </p>
           <button
             type="button"
@@ -84,7 +99,7 @@ export function FeedbackPage({ activeRoomCode, onNavigateHome }: FeedbackPagePro
           Share Your Feedback
         </h1>
         <p className="mt-1 text-sm text-[#A3B3C9]">
-          Help shape WICKETVERSE across six quick questions.
+          Help shape WICKETVERSE with quick feedback on what works and what to improve.
         </p>
       </div>
 
@@ -92,6 +107,24 @@ export function FeedbackPage({ activeRoomCode, onNavigateHome }: FeedbackPagePro
         onSubmit={handleSubmit}
         className="rounded-2xl border border-[#23314F] bg-[#111D32] p-6 space-y-6"
       >
+        <div>
+          <label htmlFor="fb-category" className="block text-sm font-semibold text-[#F8FAFC]">
+            Feedback Category
+          </label>
+          <select
+            id="fb-category"
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            className="mt-2 w-full rounded-lg border border-[#23314F] bg-[#080F1D] px-3.5 py-2.5 text-sm text-[#F8FAFC] focus:border-[#20D9FF] focus:outline-none"
+          >
+            {CATEGORY_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
         {/* Q1 */}
         <div>
           <label className="block text-sm font-semibold text-[#F8FAFC]">

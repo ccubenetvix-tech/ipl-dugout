@@ -19,6 +19,15 @@ export function CreateRoomModal({ open, onClose, onRoomEntered }: CreateRoomModa
     member: RoomMemberInfo;
   } | null>(null);
   const [copiedKey, setCopiedKey] = useState<'id' | 'link' | null>(null);
+  const [idempotencyKey, setIdempotencyKey] = useState(
+    () => `rm_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
+  );
+
+  useEffect(() => {
+    if (open) {
+      setIdempotencyKey(`rm_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
+    }
+  }, [open]);
 
   if (!open) return null;
 
@@ -40,6 +49,7 @@ export function CreateRoomModal({ open, onClose, onRoomEntered }: CreateRoomModa
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
     setSubmitting(true);
     try {
@@ -51,6 +61,7 @@ export function CreateRoomModal({ open, onClose, onRoomEntered }: CreateRoomModa
             displayName,
             roomName,
             utmSource: getCapturedUtmSource(),
+            idempotencyKey,
           }),
         },
       );

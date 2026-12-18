@@ -17,12 +17,27 @@ export function SiteHeader({
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const navItems = [
-    { label: 'Teams', path: '/teams' },
-    { label: 'Players', path: '/players' },
-    { label: 'Statistics', path: '/stats' },
-    { label: 'XI Builder', path: activeRoomCode ? `/room/${activeRoomCode}` : '/xi-builder' },
-    { label: 'Feedback', path: '/feedback' },
+    { label: 'Home', path: '/' },
+    { label: 'My Dugout', path: activeRoomCode ? `/room/${activeRoomCode}` : '/dugout' },
+    { label: 'Explore IPL', path: '/explore' },
+    { label: 'Profile', path: '/profile' },
   ];
+
+  const isNavActive = (label: string) => {
+    if (label === 'Home') return currentPath === '/';
+    if (label === 'My Dugout') {
+      return currentPath === '/dugout' || currentPath.startsWith('/room');
+    }
+    if (label === 'Explore IPL') {
+      return ['/explore', '/teams', '/players', '/stats', '/seasons'].some(
+        (prefix) => currentPath === prefix || currentPath.startsWith(`${prefix}/`),
+      );
+    }
+    if (label === 'Profile') {
+      return currentPath === '/profile' || currentPath === '/feedback';
+    }
+    return false;
+  };
 
   const handleNav = (path: string) => {
     setMobileOpen(false);
@@ -46,12 +61,10 @@ export function SiteHeader({
           </span>
         </a>
 
-        {/* Zone 2: Concise single-line navigation links */}
+        {/* Zone 2: Minimal 4-item navigation */}
         <nav className="hidden md:flex items-center gap-7" aria-label="Primary Navigation">
           {navItems.map((item) => {
-            const isActive =
-              currentPath === item.path ||
-              (item.path !== '/' && currentPath.startsWith(item.path));
+            const isActive = isNavActive(item.label);
             return (
               <a
                 key={item.label}
@@ -85,7 +98,7 @@ export function SiteHeader({
             }}
             className="rounded-lg bg-[#FFC928] px-4 py-2 text-sm font-semibold text-[#080F1D] hover:bg-[#ffd552] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#20D9FF] cursor-pointer"
           >
-            {activeRoomCode ? `Room ${activeRoomCode}` : 'Create Room'}
+            {activeRoomCode ? 'Open Dugout' : 'Create Dugout'}
           </button>
 
           <button
@@ -105,19 +118,26 @@ export function SiteHeader({
           className="md:hidden border-t border-[#23314F] bg-[#080F1D] px-4 py-3 space-y-1"
           aria-label="Mobile Navigation"
         >
-          {navItems.map((item) => (
-            <a
-              key={item.label}
-              href={item.path}
-              onClick={(e) => {
-                e.preventDefault();
-                handleNav(item.path);
-              }}
-              className="block rounded-lg px-3 py-2.5 text-sm font-medium text-[#F8FAFC] hover:bg-[#111D32]"
-            >
-              {item.label}
-            </a>
-          ))}
+          {navItems.map((item) => {
+            const isActive = isNavActive(item.label);
+            return (
+              <a
+                key={item.label}
+                href={item.path}
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleNav(item.path);
+                }}
+                className={`block rounded-lg px-3 py-2.5 text-sm font-medium ${
+                  isActive
+                    ? 'bg-[#192A43] text-[#20D9FF]'
+                    : 'text-[#F8FAFC] hover:bg-[#111D32]'
+                }`}
+              >
+                {item.label}
+              </a>
+            );
+          })}
         </nav>
       )}
     </header>
